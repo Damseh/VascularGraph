@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VascGraph</title>
+<link rel="icon" href="static/icon.svg">
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<aside id="steps">
+  <header><h1>VascGraph</h1><span id="version"></span></header>
+
+  <section id="shared-head" hidden><h2 id="shared-title"></h2><p id="shared-notes"></p><details><summary>How this was made</summary><pre id="shared-method"></pre></details></section>
+
+  <section id="open-panel">
+    <h2>1. Open a volume</h2>
+    <div id="file" hidden>
+      <p id="file-name"></p>
+      <p id="file-size" class="quiet"></p>
+      <form id="spacing-form" hidden>
+        <label>Voxel size <span class="quiet">x, y, z</span></label>
+        <div class="row"><input id="sx" type="number" step="any" min="0" required aria-label="Voxel size along x"><input id="sy" type="number" step="any" min="0" required aria-label="Voxel size along y"><input id="sz" type="number" step="any" min="0" required aria-label="Voxel size along z"><input id="unit" list="units" aria-label="Unit"><datalist id="units"><option value="um"><option value="mm"><option value="nm"><option value="voxel"></datalist></div>
+        <p id="spacing-note" class="note" hidden>This file does not state its voxel size. Enter it to get lengths and radii in real units.</p>
+        <button id="spacing-apply" hidden>Apply voxel size</button>
+      </form>
+    </div>
+    <div id="drop">
+      <p id="drop-text">Drop a raw volume, a vessel map or a saved graph here</p>
+      <div class="row"><button id="pick-file">Choose file</button><button id="pick-folder">Choose folder</button></div>
+      <div class="row"><button id="browse">Browse disk</button><button id="sample">Try an example</button></div>
+      <p class="quiet" id="drop-help">Files stay on this computer. Browse disk opens large files without making a copy.</p>
+      <input id="input-file" type="file" multiple hidden><input id="input-folder" type="file" webkitdirectory hidden>
+    </div>
+  </section>
+
+  <form id="run-panel" hidden>
+    <h2>2. Make the graph</h2>
+    <fieldset class="choice"><legend>This volume is</legend>
+      <label><input type="radio" name="kind" value="raw">Raw image</label><label><input type="radio" name="kind" value="map">Vessel map</label></fieldset>
+    <div id="raw-options">
+      <label for="model">Find vessels with</label><select id="model"></select>
+      <p id="licence" class="quiet"></p>
+      <fieldset class="choice"><legend>Vessels are</legend>
+        <label><input type="radio" name="vessels" value="bright" checked>Brighter</label><label><input type="radio" name="vessels" value="dark">Darker</label></fieldset>
+      <p id="torch" class="note" hidden>This step needs PyTorch. Install it with <code>pip install "torch&gt;=2.6"</code> and start VascGraph again.</p>
+      <p id="no-torch" class="note" hidden>This step needs PyTorch, which has no current version for a Mac with an Intel processor. Use the Docker version of VascGraph for this step, or open a vessel map made elsewhere.</p>
+    </div>
+    <p id="crop-note" class="quiet" hidden></p>
+    <details><summary>More settings</summary>
+      <div id="raw-more"><label for="probability">Vessel probability above <output id="probability-out">0.5</output></label><input id="probability" type="range" min="0.05" max="0.95" step="0.05" value="0.5"><p class="quiet">Lower finds more vessels.</p><label class="check"><input id="thick" type="checkbox">Look for thick vessels too, which takes longer</label></div>
+      <div id="map-more"><label for="threshold">Vessel where the value is above</label><input id="threshold" type="number" step="any" value="0"></div>
+      <label class="check"><input id="accuracy" type="checkbox" checked>Accuracy steps for radii, branches and junctions</label>
+      <label for="grid">Working voxel side <span class="quiet">empty: the finest voxel size</span></label><input id="grid" type="number" step="any" min="0">
+      <label for="margin">Block overlap <span class="quiet">at least the largest vessel radius, in voxels</span></label><input id="margin" type="number" min="4" step="1" value="16">
+      <label for="threads">Processor threads <span class="quiet">empty: all</span></label><input id="threads" type="number" min="1" step="1">
+    </details>
+    <button id="run" class="main">Make graph</button>
+  </form>
+
+  <section id="work" hidden aria-live="polite"><p id="work-text"></p><progress id="work-bar"></progress><button id="stop">Stop</button></section>
+  <p id="error" role="alert" hidden></p>
+  <div id="notes"></div>
+
+  <section id="result" hidden>
+    <h2><span class="step">3. </span>Measure</h2>
+    <div id="nodes-form">
+      <label for="nodes-every">Distance between nodes</label>
+      <select id="nodes-every"><option value="">As made by the method<option value="0.5">0.5 voxel<option value="1">1 voxel<option value="2">2 voxels<option value="own">Own value</select>
+      <form id="nodes-own-row" class="row" hidden><input id="nodes-own" type="number" min="0.05" max="1000" step="any" value="1.5" required aria-label="Distance in voxels"><button>Use</button></form>
+      <p class="quiet">Equal steps along each vessel, for the numbers and the files below. The original graph is kept.</p>
+    </div>
+    <dl id="numbers"></dl>
+    <h3>Vessel length by radius</h3>
+    <svg id="radii" role="img" aria-label="Vessel length by radius"></svg>
+    <h2 id="share-head"><span class="step">4. </span>Share and save</h2>
+    <button id="share-open" class="main">Share as one page</button>
+    <p id="share-help" class="quiet">One file with this 3D view, the slices and the numbers. It opens in any browser, and others need not install anything.</p>
+    <p id="share-done" class="note" hidden></p>
+    <button id="save-all" data-as="all">Save everything (.zip)</button>
+    <div class="files"><span>Tables</span><div class="row wrap"><button data-as="csv">Nodes and links (.csv)</button><button data-as="vessels">Vessels (.csv)</button></div></div>
+    <div class="files" id="files-graph"><span>Graph</span><div class="row wrap"><button data-as="npz">.npz</button><button data-as="json">.json</button><button data-as="graphml">.graphml</button></div></div>
+    <div class="files" id="files-surface"><span>3D surface</span><div class="row wrap"><button data-as="glb" title="PowerPoint, Blender">.glb</button><button data-as="ply" title="ParaView, MeshLab">.ply</button><button data-as="stl" title="3D printing, simulation">.stl</button></div></div>
+    <div class="files" id="save-map" hidden><span>Vessel map</span><div class="row wrap"><button data-as="map">.nii.gz</button></div></div>
+  </section>
+</aside>
+
+<main>
+  <nav id="tools" hidden>
+    <div class="choice"><label><input type="radio" name="view" value="3d" checked>3D</label><label><input type="radio" name="view" value="slices">Slices</label></div>
+    <div class="choice" id="shown"><label><input type="radio" name="layer" value="raw">Volume</label><label><input type="radio" name="layer" value="map">Vessel map</label><label><input type="radio" name="layer" value="none">Hide</label></div>
+    <label class="check" id="graph-toggle"><input id="graph-on" type="checkbox" checked>Graph</label>
+    <span class="gap"></span>
+    <button id="picture">Save picture</button><button id="reset">Reset view</button><button id="display-on" aria-expanded="true" aria-controls="display">Display</button>
+  </nav>
+  <div id="stage">
+    <div id="space"></div>
+    <div id="plane" hidden><canvas id="slice" tabindex="0" aria-label="Slice. Arrow keys move through the volume."></canvas>
+      <div id="slice-bar"><div class="choice"><label><input type="radio" name="axis" value="z" checked>z</label><label><input type="radio" name="axis" value="y">y</label><label><input type="radio" name="axis" value="x">x</label></div><input id="slice-at" type="range" min="0" value="0" aria-label="Slice"><output id="slice-out"></output><button id="slice-in" aria-label="Zoom in">+</button><button id="slice-away" aria-label="Zoom out">−</button></div></div>
+    <p id="empty">Open a volume to begin</p>
+    <div id="legend" hidden><span id="legend-low"></span><i></i><span id="legend-high"></span></div>
+    <div id="bar" hidden><span id="bar-text"></span><i id="bar-line"></i></div>
+    <div id="vessel" hidden><button id="vessel-close" aria-label="Close">×</button><h2 id="vessel-name"></h2><dl id="vessel-numbers"></dl></div>
+    <form id="display" hidden>
+      <div id="volume-display"><h2>Volume</h2>
+        <div id="style" class="choice"><label><input type="radio" name="style" value="brightest" checked>See through</label><label><input type="radio" name="style" value="surface">Surface</label></div>
+        <div id="levels"><label for="low">Dark below <output id="low-out"></output></label><input id="low" type="range" min="0" max="250" value="25">
+        <label for="high">Bright above <output id="high-out"></output></label><input id="high" type="range" min="5" max="255" value="150"></div>
+        <div id="see"><label for="opacity">Opacity</label><input id="opacity" type="range" min="0.05" max="1" step="0.05" value="0.6"></div></div>
+      <div id="graph-display" hidden><h2>Vessels</h2>
+        <label for="drawn">Draw as</label><select id="drawn"><option value="smooth">Smooth walls<option value="exact">Tube for each link<option value="lines">Centrelines</select>
+        <div id="smooth-row"><label for="smooth">Smoothing</label><select id="smooth"><option value="0.5">Light<option value="1" selected>Normal<option value="2">Strong</select></div>
+        <div id="graph-3d"><label for="colour">Colour by</label><select id="colour"><option value="radius">Radius<option value="vessel">Vessel<option value="part">Connected part<option value="one">One colour</select>
+        <label class="check"><input id="junctions" type="checkbox">Junctions</label><label class="check"><input id="ends" type="checkbox">Vessel ends</label><label class="check"><input id="nodes" type="checkbox">Nodes</label>
+        <div id="back" class="choice"><label><input type="radio" name="back" value="black" checked>Black</label><label><input type="radio" name="back" value="white">White background</label></div></div></div>
+      <div id="crop-display"><h2>Crop</h2><div id="crop"></div><button type="button" id="crop-reset">Show all</button></div>
+      <p id="help" class="quiet">Drag to turn, scroll to zoom, Shift and drag to move. Click a vessel to measure it, double-click to go to it.</p>
+    </form>
+  </div>
+</main>
+
+<dialog id="files"><form method="dialog"><h2>Browse this computer</h2><div class="row"><input id="files-path" aria-label="Folder or file"><button id="files-go" value="go">Go</button></div><ul id="files-list"></ul><div class="row"><button value="cancel">Cancel</button><button id="files-folder" value="folder">Open this folder as one volume</button></div></form></dialog>
+<dialog id="ask"><form method="dialog" id="ask-form"><h2 id="ask-title"></h2><div id="ask-body"></div><div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="main">Open</button></div></form></dialog>
+<dialog id="share"><form method="dialog"><h2>Share as one page</h2><label for="share-title">Title</label><input id="share-title" maxlength="200"><label for="share-notes">Notes <span class="quiet">for example the sample, the microscope or your question</span></label><textarea id="share-notes" rows="4" maxlength="5000"></textarea>
+<label class="check" id="share-image-row"><input id="share-image" type="checkbox" checked>Include the raw image, at a lower resolution when it is large</label><p class="quiet">Anyone who gets the file can see everything in it.</p><div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="main" id="share-ok">Save the page</button></div></form></dialog>
+<dialog id="photo"><form method="dialog"><h2>Save picture</h2><label for="photo-size">Size</label><select id="photo-size"><option value="1">As on the screen<option value="2" selected>2 times larger<option value="4">4 times larger, for print</select><label class="check"><input id="photo-bar" type="checkbox" checked>Scale bar</label><label class="check"><input id="photo-legend" type="checkbox" checked>Colour legend</label><div class="row"><button value="cancel">Cancel</button><button value="ok" class="main">Save</button></div></form></dialog>
+<script type="module" src="static/app.js"></script>
+</body>
+</html>

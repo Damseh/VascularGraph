@@ -1,0 +1,451 @@
+"""The browser interface, asked the way a browser asks it."""
+
+import base64
+import gzip
+import http.client
+import io
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+import urllib.parse
+import zipfile
+
+import numpy as np
+import pytest
+
+import vascgraph
+from vascgraph.web import measure, share
+from vascgraph.web.pyramid import BRICK, Pyramid, look
+from vascgraph.web.server import Server
+
+
+class Page:
+    def __init__(self, server):
+        self.server, self.key = server, server.key
+
+    def ask(self, method, path, body=None, headers=(), key=True, raw=False):
+        c = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=60)
+        h = dict(headers)
+        if key:
+            h["Cookie"] = f"vascgraph-{self.server.server_port}={self.key}"
+        c.request(method, path, body if raw or body is None else json.dumps(body), h)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r, data
+
+    def get(self, path):
+        r, data = self.ask("GET", path)
+        assert r.status == 200, data
+        return json.loads(data) if r.headers["Content-Type"] == "application/json" else data
+
+    def post(self, path, body=None):
+        r, data = self.ask("POST", path, {} if body is None else body)
+        assert r.status == 200, data
+        return data
+
+    def wait(self):
+        end = time.time() + 120
+        while (s := self.get("/api/state"))["busy"]:
+            assert time.time() < end
+            time.sleep(0.02)
+        return s
+
+
+@pytest.fixture
+def page():
+    server = Server()
+    server.start()
+    yield Page(server)
+    server.close()
+
+
+@pytest.fixture
+def tree_file(tree, tmp_path):
+    f = tmp_path / "tree.npy"
+    np.save(f, tree[0].astype("u1"))
+    return f
+
+
+# ---- who may ask
+
+
+def test_only_this_page_may_ask(page):
+    assert page.ask("GET", "/api/state", key=False)[0].status == 403
+    assert page.ask("GET", "/", key=False)[0].status == 403
+    assert page.ask("GET", "/api/state", headers={"Host": "evil.example"})[0].status == 403
+    assert page.ask("POST", "/api/stop", {}, {"Origin": "http://evil.example"})[0].status == 403
+    mine = f"http://127.0.0.1:{page.server.server_port}"
+    assert page.ask("POST", "/api/stop", {}, {"Origin": mine})[0].status == 200
+
+
+def test_first_visit_moves_the_key_to_a_cookie(page):
+    r, _ = page.ask("GET", f"/?key={page.key}", key=False)
+    assert r.status == 303 and r.headers["Location"] == "/"
+    assert page.key in r.headers["Set-Cookie"] and "HttpOnly" in r.headers["Set-Cookie"]
+
+
+def test_pages(page):
+    assert b"<title>VascGraph" in page.get("/")
+    for name in ("app.js", "scene.js", "slices.js", "style.css", "icon.svg", "vendor/three.module.min.js"):
+        assert page.get(f"/static/{name}")
+    for bad in ("../server.py", "..%2fserver.py", "none.js"):
+        assert page.ask("GET", f"/static/{bad}")[0].status == 404
+    assert ".czi" in page.get("/api/about")["formats"]
+
+
+# ---- the volume
+
+
+def test_bricks_hold_the_volume():
+    rng = np.random.default_rng(1)
+    a = rng.integers(0, 255, (70, 130, 150), "u1")
+    p = Pyramid(a, (1, 1, 1), low=0, high=255)
+    assert p.dims[-1] == (18, 33, 38) and p.levels[0] is None
+    b = np.frombuffer(p.brick(0, 1, 1, 0), "u1").reshape((BRICK + 2,) * 3)
+    np.testing.assert_array_equal(b[1:65, 1:65, 1:65], a[:64, 64:128, 64:128])
+    np.testing.assert_array_equal(b[1:65, 1:65, 0], a[:64, 64:128, 63])
+    even = a[:70, :130, :150].astype("f8").reshape(35, 2, 65, 2, 75, 2).mean((1, 3, 5))
+    assert abs(p.levels[1].astype(float) - even).max() <= 0.5
+    for z, y, x in np.ndindex(p.grids[0]):
+        assert (
+            p.maxima[0][z, y, x] == a[z * 64 : z * 64 + 64, y * 64 : y * 64 + 64, x * 64 : x * 64 + 64].max()
+        )
+    with pytest.raises(IndexError):
+        p.brick(0, 9, 0, 0)
+
+
+def test_coarse_axes_are_halved_later():
+    p = Pyramid(np.zeros((40, 300, 300), "f4"), (0.5, 0.5, 2))
+    assert p.factors[1] == (1, 2, 2) and p.dims[1] == (40, 150, 150)
+    assert max(p.dims[-1]) <= BRICK
+
+
+@pytest.mark.parametrize("dtype", ["?", "u1", "i2", ">u2", "f4", "i8"])
+def test_every_voxel_type(dtype):
+    a = np.arange(4 * 5 * 6).reshape(4, 5, 6).astype(dtype)
+    p = Pyramid(a, (1, 1, 1), low=0, high=119)
+    b = p.slice("z", 3)[0]
+    assert b.dtype == np.uint8 and b[-1, -1] == (2 if dtype == "?" else 255)
+
+
+def test_maps_and_images_are_told_apart(tree):
+    assert look(tree[0])["is_map"]
+    labels = np.zeros((20, 50, 50), "u1")
+    labels[5:9, 5:20, 5:20] = np.arange(15)
+    assert look(labels)["is_map"]
+    noise = np.random.default_rng(0).normal(100, 20, (20, 50, 50))
+    found = look(noise)
+    assert not found["is_map"] and 30 < found["low"] < 80 and 130 < found["high"] < 200
+    assert look(np.full((3, 3, 3), np.nan))["high"] > 0
+
+
+# ---- the graph
+
+
+def test_measurements_agree_with_the_graph(graph):
+    fast, slow = measure.vessels(graph), graph.vessels()
+    assert len(fast["length"]) == len(slow)
+    for a, b in (
+        ("length", "length"),
+        ("radius", "mean_radius"),
+        ("volume", "volume"),
+        ("tortuosity", "tortuosity"),
+    ):
+        np.testing.assert_allclose(np.sort(fast[a]), np.sort([v[b] for v in slow]))
+    sizes = np.bincount(measure.parts(graph))
+    assert len(sizes) == graph.n_parts and (np.diff(sizes) <= 0).all()
+
+
+def test_closed_loop_and_empty_graph():
+    ring = vascgraph.VesselGraph([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [1, 1, 1], [[0, 1], [1, 2], [2, 0]])
+    v = measure.vessels(ring)
+    assert len(v["length"]) == 1 and np.isinf(v["tortuosity"][0])
+    empty = vascgraph.VesselGraph([], [], [])
+    assert measure.drawing(empty, measure.vessels(empty), 1)["exact_fine"] == b""
+
+
+def test_simplified_graph_keeps_its_shape(graph):
+    v = measure.vessels(graph)
+    edges, vessel = measure.simplify(graph.edges, graph.positions, v["link"], 12)
+    assert len(edges) < 0.5 * len(graph.edges) and len(edges) == len(vessel)
+    degree = np.bincount(edges.ravel(), minlength=graph.n_nodes)
+    other = graph.degrees != 2
+    np.testing.assert_array_equal(degree[other], graph.degrees[other])
+    assert set(vessel) == set(v["link"])
+    small = vascgraph.VesselGraph(graph.positions, graph.radii, edges)
+    assert small.n_loops == graph.n_loops  # nodes without links count as parts on both sides
+
+
+def test_drawing_holds_every_link(graph):
+    d = measure.drawing(graph, measure.vessels(graph), 2.0)
+    links = np.frombuffer(d["exact_fine"], "<f4").reshape(-1, 8)
+    blocks = d["info"]["blocks"]
+    assert len(links) == graph.n_edges == sum(b[1] for b in blocks["exact"])
+    length = np.linalg.norm(links[:, :3] - links[:, 4:7], axis=1).sum()
+    assert length == pytest.approx(2 * graph.total_length, rel=1e-5)
+    assert sum(b[3] for b in blocks["exact"]) == len(d["exact_coarse"]) // 32
+    assert sum(b[1] for b in blocks["smooth"]) == len(d["smooth_fine"]) // 32
+    assert len(blocks["exact"]) == len(blocks["smooth"]) == len(d["info"]["tiles"])
+    assert set(np.frombuffer(d["smooth_fine_ids"], "<u4")[::2]) == set(measure.vessels(graph)["link"])
+
+
+def test_walls_arrive_in_tiles(graph):
+    d = measure.drawing(graph, measure.vessels(graph), 1.0)
+    corners = 0
+    for t in range(len(d["tiles"])):
+        m = measure.tile_mesh(d, t, 0.8)
+        points, triangles = np.frombuffer(m, "<u4", 2)
+        corners += triangles
+        assert len(m) == 24 + 16 * points + 12 * triangles
+        if triangles:
+            low, size = np.frombuffer(m, "<f4", 3, 8), np.frombuffer(m, "<f4", 1, 20)
+            at = np.frombuffer(m, "<u2", 8 * points, 24).reshape(-1, 8)[:, :3] / 65535 * size + low
+            assert np.frombuffer(m, "<u4", 3 * triangles, 24 + 16 * points).max() < points
+            near = np.abs(at[:, None] - graph.positions[None]).max(2).min(1)
+            assert near.max() < graph.radii.max() + 3
+    assert corners == len(graph.surface(detail=0.8).triangles)
+
+
+# ---- the whole way
+
+
+def test_from_file_to_graph(page, tree_file, graph):
+    page.post("/api/open", dict(path=str(tree_file)))
+    s = page.wait()
+    assert s["error"] is None and s["source"]["kind"] == "map" and s["source"]["size"] == [96, 96, 96]
+    layer = page.get(f"/api/layer/{s['layers']['raw']}")
+    bricks = page.post(
+        f"/api/bricks/{s['layers']['raw']}", [[0, 0, 0, 0], [layer["dims"].__len__() - 1, 0, 0, 0]]
+    )
+    assert len(bricks) == 2 * 66**3
+    r, plane = page.ask("GET", f"/api/slice/{s['layers']['raw']}?axis=x&index=40")
+    assert len(plane) == int(r.headers["X-Rows"]) * int(r.headers["X-Columns"]) == 96 * 96
+    page.post("/api/run", dict(kind="map"))
+    s = page.wait()
+    assert s["error"] is None and s["graph"]
+    np.testing.assert_array_equal(page.server.session.graph.positions, graph.positions)
+    about = page.get("/api/graph/info")
+    assert (
+        about["junctions"] == len(graph.junctions)
+        and len(page.get("/api/graph/exact_fine")) == 32 * graph.n_edges
+    )
+
+    names = zipfile.ZipFile(io.BytesIO(page.get("/api/export/csv"))).namelist()
+    assert names == ["tree_graph_nodes.csv", "tree_graph_edges.csv"]
+    assert page.get("/api/export/vessels").count(b"\n") == about["vessels"] + 1
+    r, data = page.ask("GET", "/api/export/npz")
+    assert "tree_graph.npz" in r.headers["Content-Disposition"]
+    assert page.ask("GET", "/api/export/exe")[0].status == 400
+
+    # nodes at equal distances, and back
+    page.post("/api/nodes", dict(spacing=2))
+    assert page.wait()["error"] is None
+    even = page.server.session.graph
+    assert even.n_nodes < graph.n_nodes and page.get("/api/graph/info")["node_spacing"] == 2
+    page.post("/api/look", dict(smooth=2))
+    page.wait()
+    assert page.get("/api/graph/info")["node_spacing"] == 2 and page.server.session.smooth == 2
+    page.post("/api/nodes", dict(spacing=None))
+    page.wait()
+    np.testing.assert_array_equal(page.server.session.graph.positions, graph.positions)
+    for bad in (0, "x", 1e9):
+        assert page.ask("POST", "/api/nodes", dict(spacing=bad))[0].status == 400
+    assert page.ask("GET", "/api/mesh/999/0/0.8")[0].status == 400
+
+    # the saved graph opens again, on top of its volume
+    f = tree_file.with_name("saved.npz")
+    f.write_bytes(data)
+    page.post("/api/open", dict(path=str(f)))
+    s = page.wait()
+    assert s["error"] is None and s["source"]["name"] == "tree.npy" and s["graph"]
+
+
+def test_crop_keeps_places(page, tree_file):
+    page.post("/api/open", dict(path=str(tree_file)))
+    page.wait()
+    page.post("/api/spacing", dict(spacing=[0.5, 0.5, 0.5], unit="mm"))
+    assert page.wait()["source"]["spacing"] == [0.5, 0.5, 0.5]
+    page.post("/api/run", dict(kind="map", crop=[[30, 96], [0, 96], [0, 96]]))
+    s = page.wait()
+    g = page.server.session.graph
+    assert s["error"] is None and g.unit == "mm"
+    assert 15 <= g.positions[:, 0].min() < 25 and g.positions[:, 0].max() > 40
+    page.post("/api/open", dict(path=str(tree_file)))
+    page.wait()
+    assert page.ask("POST", "/api/run", dict(crop=[[5, 5], [0, 9], [0, 9]]))[0].status == 400
+
+
+def test_raw_image_goes_through_segmentation(page, tree, tmp_path, monkeypatch):
+    f = tmp_path / "scan.npy"
+    np.save(f, (tree[0] * 100 + np.random.default_rng(0).normal(50, 5, tree[0].shape)).astype("f4"))
+    asked = []
+
+    def segment(volume, *, spacing, unit, progress, **how):
+        asked.append(how)
+        progress("segment", 1, 2)
+        return vascgraph.Volume((volume.data > 100).astype("u1"), spacing, unit, volume.name)
+
+    monkeypatch.setattr("vascgraph.segmentation.segment", segment)
+    page.post("/api/open", dict(path=str(f)))
+    assert page.wait()["source"]["kind"] == "raw"
+    order = dict(
+        kind="raw", model="vesselsim", vessels="dark", probability=0.4, crop=[[0, 96], [0, 96], [10, 96]]
+    )
+    page.post("/api/run", order)
+    s = page.wait()
+    assert s["error"] is None and s["graph"] and set(s["layers"]) == {"raw", "map"}
+    assert asked == [dict(model="vesselsim", vessels="dark", threshold=0.4, scales=(1,))]
+    page.post("/api/run", dict(order, accuracy=False))  # the vessel map is used again
+    assert page.wait()["graph"] != s["graph"] and len(asked) == 1
+    head = gzip.decompress(page.get("/api/export/map"))[:352]
+    assert struct.unpack_from("<f", head, 324)[0] == 10  # the crop keeps its place
+
+
+def test_share_and_save_everything(page, tree_file):
+    page.post("/api/open", dict(path=str(tree_file)))
+    page.wait()
+    assert page.ask("POST", "/api/share", {})[0].status == 400  # nothing to share yet
+    page.post("/api/run", dict(kind="map", crop=[[0, 96], [10, 96], [0, 96]]))
+    page.wait()
+    r, data = page.ask("POST", "/api/share", dict(title="A </script><b>", notes="note"))
+    assert r.status == 200 and "tree.html" in r.headers["Content-Disposition"]
+    text = data.decode()
+    assert "static/" not in text and "A </script>" not in text
+    held = {
+        k: gzip.decompress(base64.b64decode(v))
+        for k, v in re.findall(r'<script type="text/plain" data-name="([^"]+)">([^<]*)</script>', text)
+    }
+    assert json.loads(held["shared"])["title"] == "A </script><b>"
+    assert "vascgraph.extract(part" in json.loads(held["shared"])["method"]
+    layer = json.loads(held["layer/1"])
+    assert layer["dims"][0] == [96, 86, 96] and layer["origin"] == [0, 10, 0]
+    assert len(held["level/1/0"]) == 96 * 86 * 96
+    assert held["graph/smooth_fine"] == page.get("/api/graph/smooth_fine")
+    assert any(k.startswith("mesh/") for k in held)
+    program = text.split('<script type="module">')[-1]
+    assert not re.search(r"(?m)^(import|export)\b", program)
+
+    names = zipfile.ZipFile(io.BytesIO(page.get("/api/export/all"))).namelist()
+    assert {
+        "tree_graph.npz",
+        "tree_vessels.csv",
+        "tree_surface.glb",
+        "tree.html",
+        "how_this_was_made.txt",
+    } <= set(names)
+
+
+def test_large_images_are_shared_at_a_lower_resolution(page, tree_file, monkeypatch):
+    monkeypatch.setattr("vascgraph.web.share._MAP", 60**3)
+    page.post("/api/open", dict(path=str(tree_file)))
+    page.wait()
+    page.post("/api/run", dict(kind="map"))
+    page.wait()
+    about, levels = share._small(page.server.session, "raw", 60**3)
+    assert (
+        list(about["dims"][0]) == [48, 48, 48]
+        and about["side"] == [2, 2, 2]
+        and about["origin"] == [0.5, 0.5, 0.5]
+    )
+    assert about["factors"] == [[1, 1, 1]] and levels[0].shape == (48, 48, 48)
+
+
+def test_uploads(page, tree, tmp_path):
+    data = tree[0].astype("u1")
+    r, _ = page.ask("POST", "/api/upload?batch=a1&name=tree.raw", data.tobytes(), raw=True)
+    assert r.status == 200
+    page.post("/api/open", dict(batch="a1"))
+    assert page.wait()["choice"]["option"] == "raw"
+    page.post("/api/open", dict(batch="a1", shape=[96, 96, 96], dtype="uint8"))
+    assert page.wait()["source"]["size"] == [96, 96, 96]
+
+    import tifffile
+
+    for i in range(6):  # a folder with one image per slice
+        b = io.BytesIO()
+        tifffile.imwrite(b, data[i + 20])
+        page.ask("POST", f"/api/upload?batch=b2&name=stack/s{i}.tif", b.getvalue(), raw=True)
+    page.post("/api/open", dict(batch="b2"))
+    s = page.wait()
+    assert s["error"] is None and s["source"]["size"] == [96, 96, 6]
+
+    page.ask("POST", f"/api/upload?batch=c3&name={urllib.parse.quote('../../../out.npy')}", b"x", raw=True)
+    assert not list(tmp_path.parent.rglob("out.npy"))
+    assert page.ask("POST", "/api/upload?batch=..&name=x", b"x", raw=True)[0].status == 400
+
+
+def test_choices_errors_and_stop(page, tree, tmp_path, monkeypatch):
+    import h5py
+
+    f = tmp_path / "two.h5"
+    with h5py.File(f, "w") as h:
+        h["a"], h["b"] = tree[0].astype("u1"), tree[0].astype("u1")
+    page.post("/api/open", dict(path=str(f)))
+    choice = page.wait()["choice"]
+    page.post("/api/open", dict(path=str(f), **{choice["option"]: 1}))
+    assert page.wait()["source"]["size"] == [96, 96, 96]
+
+    bad = tmp_path / "bad.nii"
+    bad.write_bytes(b"nothing")
+    page.post("/api/open", dict(path=str(bad)))
+    s = page.wait()
+    assert "bad.nii" in s["error"] and s["source"]["name"] == "two.h5"  # what was open stays open
+
+    def slow(*a, progress, **k):
+        while True:
+            progress("x", 0, 1)
+            time.sleep(0.01)
+
+    monkeypatch.setattr("vascgraph.extraction.extract", slow)
+    page.post("/api/run", dict(kind="map"))
+    assert page.ask("POST", "/api/run", dict(kind="map"))[0].status == 409
+    page.post("/api/stop")
+    assert page.wait()["error"] == "Stopped."
+
+
+def test_list_of_files(page, tree_file):
+    here = page.get(f"/api/list?path={urllib.parse.quote(str(tree_file.parent))}")
+    assert [f["name"] for f in here["files"]] == ["tree.npy"] and here["up"]
+
+
+def test_from_python(tree, graph):
+    w = vascgraph.view(tree[0], graph, browser=False)
+    try:
+        w._server.session.wait()
+        assert w._server.session.error is None and w.graph is graph
+        folder = w._server.session.folder
+    finally:
+        w.close()
+    import os
+
+    assert not os.path.exists(folder)
+
+
+def test_in_a_container():
+    """Listening on all addresses, as in a container, still needs the key and prints an address that works."""
+    server = Server(host="0.0.0.0")
+    server.start()
+    page = Page(server)
+    try:
+        assert server.address.startswith(f"http://127.0.0.1:{server.server_port}/")
+        assert page.ask("GET", "/api/state", key=False)[0].status == 403
+        assert page.ask("GET", "/api/state", headers={"Host": "example.org"})[0].status == 403
+        assert page.get("/api/state")["busy"] in (None, False, "", {})
+    finally:
+        server.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGTERM")
+def test_closes_when_told_to():
+    p = subprocess.Popen(
+        [sys.executable, "-m", "vascgraph", "app", "--no-browser"], stdout=subprocess.PIPE, text=True
+    )
+    assert "http://127.0.0.1:" in p.stdout.readline()
+    p.stdout.readline()
+    p.terminate()
+    assert p.wait(20) == 0
