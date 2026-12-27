@@ -40,6 +40,7 @@ def test_ome_tiff(vox, tmp_path):
     check(read_volume(f), vox)
     two = np.stack([vox, vox // 2], 1)
     for pack in (None, "lzw"):
+        f = tmp_path / f"two-{pack}.ome.tif"  # Windows cannot replace a file that is still open
         names = dict(Channel=dict(Name=["nuclei", "vessels"]))
         tifffile.imwrite(f, two, compression=pack, metadata=dict(axes="ZCYX", **size, **names))
         with pytest.raises(ChoiceNeeded, match="0: nuclei; 1: vessels") as e:

@@ -5,9 +5,12 @@ from __future__ import annotations
 import errno
 import gzip
 import math
+import mmap
 import os
+import re
 import shutil
 import tempfile
+import time
 import warnings
 import weakref
 import zlib
@@ -175,6 +178,22 @@ _owner = _Owner()
 _temporary: dict[str, weakref.finalize] = {}
 
 
+def _sweep(folder):
+    """Remove files that earlier runs left behind. Windows keeps a file that is mapped until the program has ended."""
+    if os.name != "nt":
+        return
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        try:
+            if (
+                re.fullmatch(r"vascgraph-\w{8}(\.raw)?", name)
+                and os.path.getmtime(path) < time.time() - 86400
+            ):
+                _remove(path)
+        except OSError:
+            pass
+
+
 def _remove(path):
     try:
         if os.path.isdir(path):
@@ -197,12 +216,14 @@ def _check_room(folder, needed, name):
 
 def temporary_file() -> tuple[int, str]:
     """A temporary file, which goes away with the Python process unless a volume takes it over."""
+    _sweep(tempfile.gettempdir())
     fd, out = tempfile.mkstemp(prefix="vascgraph-", suffix=".raw")
     _temporary[out] = weakref.finalize(_owner, _remove, out)
     return fd, out
 
 
 def temporary_folder() -> str:
+    _sweep(tempfile.gettempdir())
     out = tempfile.mkdtemp(prefix="vascgraph-")
     _temporary[out] = weakref.finalize(_owner, _remove, out)
     return out
@@ -214,8 +235,12 @@ def drop(path: str):
 
 
 def keep_with(volume: Volume, path: str):
-    """Remove a temporary file or folder when the volume goes away."""
-    weakref.finalize(volume, _temporary.pop(path))
+    """Remove a temporary file or folder when the voxels of the volume are no longer in use."""
+    # the mapping itself is watched, because Windows removes no file that is still mapped
+    a = volume.data
+    while isinstance(a, np.ndarray):
+        a = a.base
+    weakref.finalize(a if isinstance(a, mmap.mmap) else volume, _temporary.pop(path))
 
 
 def _unpack(path, offset=0) -> str:
