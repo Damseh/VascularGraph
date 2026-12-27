@@ -1,0 +1,502 @@
+"""What the browser interface works on: one volume, its vessel map and its graph."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import json
+import os
+import shutil
+import struct
+import tempfile
+import threading
+import warnings
+import weakref
+import zipfile
+from pathlib import Path
+
+import numpy as np
+
+from .. import extraction
+from .. import io as files
+from ..graph import VesselGraph, load
+from ..readers.base import ChoiceNeeded, Volume, check_spacing, unit_name
+from . import measure
+from .pyramid import Pyramid, look
+
+_HEADERS = (".hdr", ".nhdr", ".mhd", ".oif")  # files that name a second file with the voxels
+_SHOWN = (OSError, ValueError, TypeError, ImportError, RuntimeError, MemoryError, KeyError)
+
+
+class Stopped(Exception):
+    """The user pressed Stop."""
+
+
+class ChoiceNeededRaw(Exception):
+    """A .raw file has no header, so the page must ask for its size and type."""
+
+
+class Busy(RuntimeError):
+    pass
+
+
+class Layer:
+    """A volume that can be shown. ``origin`` is the place of its first voxel, as x, y, z."""
+
+    def __init__(self, volume, spacing, origin, pyramid):
+        self.volume, self.spacing, self.origin, self.pyramid = volume, spacing, origin, pyramid
+
+
+class Session:
+    def __init__(self):
+        self.folder = tempfile.mkdtemp(prefix="vascgraph-app-")
+        self._clean = weakref.finalize(self, shutil.rmtree, self.folder, ignore_errors=True)
+        self._lock = threading.RLock()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._ids = 0
+        self.busy: dict | None = None
+        self.error: str | None = None
+        self.notes: list[str] = []
+        self.choice: dict | None = None
+        self.smooth = 1.0  # how smooth the vessels are drawn
+        self._clear()
+
+    def _clear(self):
+        self.source: dict | None = None  # what the open file says
+        self.volume: Volume | None = None
+        self.layers: dict[str, tuple[int, Layer]] = {}
+        self.made: VesselGraph | None = None  # the graph as it was made or opened
+        self.graph: VesselGraph | None = None  # the same, or with nodes at equal distances
+        self.graph_id = 0
+        self.graph_file: str | None = None  # the file of the graph, when it was opened and not made here
+        self.vessels: dict | None = None
+        self.drawing: dict | None = None
+        self._map_from = None  # the settings that made the vessel map
+
+    def _id(self):
+        self._ids += 1
+        return self._ids
+
+    def close(self):
+        self._stop.set()
+        if self._thread:
+            self._thread.join(10)
+        self._clear()
+        self._clean()
+
+    # ---- running work in the background
+
+    def _start(self, stage, work):
+        with self._lock:
+            if self.busy:
+                raise Busy("something is still running")
+            self._stop.clear()
+            self.busy, self.error, self.notes, self.choice = (
+                dict(stage=stage, done=0, total=0),
+                None,
+                [],
+                None,
+            )
+
+        def run():
+            error = choice = None
+            with warnings.catch_warnings(record=True) as said:
+                warnings.simplefilter("always", UserWarning)
+                try:
+                    work()
+                except Stopped:
+                    error = "Stopped."
+                except ChoiceNeededRaw:
+                    choice = dict(option="raw", choices=[])
+                except ChoiceNeeded as e:
+                    choice = dict(option=e.option, choices=e.choices)
+                except _SHOWN as e:
+                    error = str(e) or type(e).__name__
+                    if isinstance(e, MemoryError):
+                        error = "This computer has too little free memory for this step. Try a smaller crop."
+                except Exception as e:  # noqa: BLE001 - the page must hear of every failure
+                    error = f"{type(e).__name__}: {e}"
+            with self._lock:
+                said = [str(w.message) for w in said if w.category is UserWarning]
+                # the page shows a download as progress, and asks for a missing voxel size itself
+                self.notes = [t for t in dict.fromkeys(said) if not t.startswith("downloading ")]
+                self.error, self.choice, self.busy = error, choice, None
+
+        self._thread = threading.Thread(target=run, daemon=True, name="vascgraph-work")
+        self._thread.start()
+
+    def progress(self, stage, done, total):
+        if self._stop.is_set():
+            raise Stopped
+        self.busy = dict(stage=stage, done=int(done), total=int(total))
+
+    def stop(self):
+        self._stop.set()
+
+    def wait(self, timeout=None):
+        if self._thread:
+            self._thread.join(timeout)
+
+    # ---- opening
+
+    def open(self, path, **options):
+        self._start("Opening the file", lambda: self._open(Path(path).expanduser(), options))
+
+    def _open(self, path, options):
+        if path.suffix.lower() in (".npz", ".json") and path.is_file():
+            graph = _saved_graph(path)
+            if graph is not None:
+                with self._lock:
+                    # a graph goes with the volume that is open when it lies inside that volume
+                    if not (self.source and self._fits(graph)):
+                        self._clear()
+                        self.source = dict(name=path.name, size=None, unit=graph.unit, spacing=None)
+                self._show_graph(graph)
+                self.graph_file = path.name
+                return
+        spacing, unit = options.pop("spacing", None), options.pop("unit", None)
+        options = {k: v for k, v in options.items() if v is not None}
+        if path.suffix.lower() == ".raw" and path.is_file() and "shape" not in options:
+            raise ChoiceNeededRaw
+        volume = files.read_volume(path, **options)
+        self._show_volume(volume, spacing, unit)
+        self.source["read"] = options
+
+    def _fits(self, graph):
+        if not self.volume or not graph.n_nodes:
+            return False
+        size = np.array(self.volume.data.shape[::-1]) * self.source["spacing"]
+        return bool(
+            (graph.positions.min(0) > -size * 0.02).all() and (graph.positions.max(0) < size * 1.02).all()
+        )
+
+    def show(self, volume=None, graph=None):
+        """Show objects of the Python session."""
+
+        def work():
+            if volume is not None:
+                v = volume
+                if isinstance(v, (str, os.PathLike)):
+                    v = files.read_volume(v)
+                elif not isinstance(v, Volume):
+                    v = Volume(np.asarray(v))
+                self._show_volume(v)
+            if graph is not None:
+                g = load(graph) if isinstance(graph, (str, os.PathLike)) else graph
+                if not self.source:
+                    self.source = dict(name="graph", size=None, unit=g.unit, spacing=None)
+                self._show_graph(g)
+
+        self._start("Opening the file", work)
+
+    def _show_volume(self, volume, spacing=None, unit=None):
+        found = look(volume.data)
+        known = volume.spacing is not None
+        spacing = check_spacing(spacing) if spacing else volume.spacing or (1.0, 1.0, 1.0)
+        unit = unit_name(unit) if unit else volume.unit if known else "voxel"
+        kind = "map" if found["is_map"] else "raw"
+        layer = self._layer(volume, spacing, kind, found)
+        with self._lock:
+            self._clear()
+            self.volume = volume
+            self.source = dict(
+                name=volume.name, size=volume.data.shape[::-1], type=volume.data.dtype.name, spacing=spacing,
+                unit=unit, spacing_known=known, kind=kind, low=found["low"], high=found["high"],
+            )  # fmt: skip
+            self.layers["raw"] = (self._id(), layer)
+
+    def _layer(self, volume, spacing, kind, found=None, origin=(0.0, 0.0, 0.0)):
+        how = dict(threshold=0) if kind == "map" else dict(low=found["low"], high=found["high"])
+        pyramid = Pyramid(volume.data, spacing, folder=self.folder, progress=self.progress, **how)
+        return Layer(volume, spacing, origin, pyramid)
+
+    def respace(self, spacing, unit):
+        """Another voxel size. The graph is dropped, because its lengths no longer hold."""
+        spacing = check_spacing(spacing)
+        volume = self._need_volume()
+        self._start("Preparing the view", lambda: self._show_volume(volume, spacing, unit))
+
+    def _need_volume(self):
+        if self.volume is None:
+            raise ValueError("open a volume first")
+        return self.volume
+
+    # ---- the pipeline
+
+    def run(self, options):
+        self._need_volume()
+        kind = options.get("kind", self.source["kind"])
+        if kind not in ("raw", "map"):
+            raise ValueError("kind must be raw or map")
+        crop = self._crop(options.get("crop"))
+        self._start("Starting", lambda: self._run(kind, crop, options))
+
+    def _crop(self, crop):
+        size = self.source["size"]
+        if not crop:
+            return tuple((0, n) for n in size)
+        out = tuple((max(0, int(a)), min(n, int(b))) for (a, b), n in zip(crop, size))
+        if len(out) != 3 or any(b - a < 2 for a, b in out):
+            raise ValueError("the crop is empty")
+        return out
+
+    def _run(self, kind, crop, o):
+        spacing, unit = self.source["spacing"], self.source["unit"]
+        volume = self.volume
+        if any(b - a < n for (a, b), n in zip(crop, self.source["size"])):
+            (x0, x1), (y0, y1), (z0, z1) = crop
+            volume = Volume(volume.data[z0:z1, y0:y1, x0:x1], name=volume.name)
+        origin = tuple(a * s for (a, _), s in zip(crop, spacing))
+        threshold = float(o.get("threshold") or 0)
+        if kind == "raw":
+            how = dict(model=o.get("model", "vesselfm"), vessels=o.get("vessels", "bright"),
+                       threshold=float(o.get("probability", 0.5)),
+                       scales=(1, 0.5) if o.get("thick") else (1,))  # fmt: skip
+            key = json.dumps([crop, how])
+            if self._map_from != key or "map" not in self.layers:
+                from ..segmentation import segment
+
+                found = segment(volume, spacing=spacing, unit=unit, progress=self.progress, **how)
+                layer = self._layer(found, found.spacing, "map", origin=origin)
+                with self._lock:
+                    self.layers["map"] = (self._id(), layer)
+                    self._map_from = key
+                    self.made = self.graph = self.vessels = self.drawing = None
+            volume, threshold = self.layers["map"][1].volume, 0
+            spacing = volume.spacing
+            if not volume.data.any():
+                raise ValueError(
+                    "No vessels were found. Check whether vessels are brighter or darker than their surroundings, "
+                    "or lower the vessel probability."
+                )
+        graph = extraction.extract(
+            volume, spacing=spacing, unit=unit, threshold=threshold, grid=o.get("grid") or None,
+            accuracy=bool(o.get("accuracy", True)), block=int(o.get("block") or 100), margin=int(o.get("margin") or 16),
+            threads=o.get("threads") or None, progress=self.progress,
+        )  # fmt: skip
+        if any(origin):
+            graph = VesselGraph(
+                graph.positions + origin, graph.radii, graph.edges, unit=graph.unit, info=graph.info
+            )
+            graph.info["crop"] = crop
+        graph.info["source"] = self.source["name"]
+        plain = dict(threshold=0, grid=None, accuracy=True, block=100, margin=16)
+        given = dict(threshold=threshold, **{k: o[k] for k in plain if k in o and k != "threshold"})
+        graph.info["options"] = {k: v for k, v in given.items() if v != plain[k]}
+        if kind == "raw":
+            graph.info["segmentation"] = how
+        if not graph.n_nodes:
+            raise ValueError(
+                "The graph is empty. Is this volume a vessel map, with vessels above the threshold?"
+            )
+        self._show_graph(graph)
+        self.graph_file = None
+
+    def scale(self):
+        """Lengths are drawn in units of the finest voxel side."""
+        return (
+            1 / min(self.source["spacing"]) if self.source and self.source["spacing"] else self._graph_scale
+        )
+
+    _graph_scale = 1.0
+
+    def nodes(self, spacing=None):
+        """Nodes at this distance along each vessel, in voxels, or with None the graph as it was made."""
+        made = self._need_graph()
+        if spacing is not None:
+            spacing = float(spacing)
+            if not 0.05 <= spacing <= 1000:
+                raise ValueError("the distance between nodes must be between 0.05 and 1000 voxels")
+        self._start("Placing the nodes", lambda: self._show_graph(made, spacing))
+
+    def look(self, smooth):
+        """How smooth the vessels are drawn. The graph stays as it is."""
+        smooth = float(smooth)
+        if not 0 <= smooth <= 10:
+            raise ValueError("smooth must be between 0 and 10")
+        made, spacing = self._need_graph(), self.about["node_spacing"]
+
+        def work():
+            self.smooth = smooth
+            self._show_graph(made, spacing)
+
+        self._start("Smoothing the vessels", work)
+
+    def _need_graph(self):
+        if self.made is None:
+            raise ValueError("make or open a graph first")
+        return self.made
+
+    def _show_graph(self, made, spacing=None):
+        self.progress("Measuring vessels", 0, 1)
+        graph = made
+        if not (self.source and self.source["spacing"]):
+            # without a volume, make the finest vessels about a voxel and a half thick
+            r = float(np.percentile(graph.radii, 10)) if graph.n_nodes else 1.0
+            self._graph_scale = 1.5 / r if r > 0 else 1.0
+        if spacing is not None:
+            graph = made.resample(spacing / self.scale(), voxels=False)
+        vessels = measure.vessels(graph)
+        self.progress("Drawing the vessels", 0, 1)
+        drawing = measure.drawing(graph, vessels, self.scale(), self.smooth)
+        r = graph.radii
+        about = dict(
+            **graph.summary(),
+            vessels=len(vessels["length"]),
+            volume=float(vessels["volume"].sum()),
+            # by length, so that it does not depend on the distance between nodes
+            line_radius=float((vessels["radius"] * vessels["length"]).sum() / (vessels["length"].sum() or 1)),
+            radius_range=[float(v) for v in np.percentile(r, [2, 98])] if len(r) else [0, 1],
+            radii=measure.histogram((r[graph.edges[:, 0]] + r[graph.edges[:, 1]]) / 2, graph.edge_lengths),
+            seconds=graph.info.get("seconds"),
+            scale=self.scale(),
+            node_spacing=spacing,
+            voxel_known=bool(made.voxel),
+            smooth=self.smooth,
+            **drawing.pop("info"),
+        )
+        if graph.n_nodes:
+            p, w = graph.positions * self.scale(), graph.radii.max() * self.scale()
+            about["box"] = [*(p.min(0) - w).tolist(), *(p.max(0) + w).tolist()]
+        with self._lock:
+            self.made, self.graph, self.vessels, self.drawing, self.about, self.graph_id = (
+                made,
+                graph,
+                vessels,
+                drawing,
+                about,
+                self._id(),
+            )
+
+    # ---- what the page asks for
+
+    def state(self) -> dict:
+        with self._lock:
+            return dict(
+                busy=self.busy, error=self.error, notes=self.notes, choice=self.choice, source=self.source,
+                layers={k: i for k, (i, _) in self.layers.items()}, graph=self.graph_id if self.graph else None,
+            )  # fmt: skip
+
+    def layer(self, i) -> Layer:
+        for key, layer in self.layers.values():
+            if key == i:
+                return layer
+        raise KeyError("this volume is no longer open")
+
+    def describe(self, i) -> dict:
+        layer, k = self.layer(i), self.scale()
+        return dict(
+            **layer.pyramid.describe(),
+            side=[s * k for s in layer.spacing],
+            origin=[s * k for s in layer.origin],
+        )
+
+    def surface(self, i, tile, detail) -> bytes:
+        with self._lock:
+            if i != self.graph_id or self.drawing is None:
+                raise KeyError("this graph is no longer open")
+            drawing = self.drawing
+        return measure.tile_mesh(drawing, tile, detail)
+
+    @property
+    def stem(self) -> str:
+        name = Path(self.source["name"]).name.split(".")[0] if self.source else ""
+        return "".join("_" if c in '<>:"/\\|?*' or ord(c) < 32 else c for c in name).strip() or "vessels"
+
+    def export(self, name) -> tuple[str, bytes]:
+        """A result as a file: its name and content."""
+        stem = self.stem
+        if name == "map":
+            return f"{stem}_vessels.nii.gz", self._map_file()
+        if self.graph is None:
+            raise ValueError("there is no graph to save")
+        if name == "vessels":
+            return f"{stem}_vessels.csv", measure.vessel_table(self.graph, self.vessels).encode()
+        if name == "all":
+            return f"{stem}_vascgraph.zip", self._everything(stem)
+        if name == "csv":
+            return f"{stem}_graph_csv.zip", _zip(self._graph_files(self.graph, f"{stem}_graph.csv"))
+        if name not in ("npz", "json", "graphml", "glb", "ply", "stl"):
+            raise ValueError(f"unknown format {name}")
+        if name in ("glb", "ply", "stl"):
+            mesh = self.graph.surface(smooth=self.smooth)
+            with tempfile.TemporaryDirectory(dir=self.folder) as d:
+                return f"{stem}_surface.{name}", mesh.save(Path(d) / f"a.{name}").read_bytes()
+        return self._graph_files(self.graph, f"{stem}_graph.{name}")[0]
+
+    def _graph_files(self, graph, name):
+        with tempfile.TemporaryDirectory(dir=self.folder) as d:
+            return [(f.name, f.read_bytes()) for f in graph.save(Path(d) / name)]
+
+    def _map_file(self):
+        from ..segmentation import save_volume
+
+        if "map" not in self.layers:
+            raise ValueError("there is no vessel map to save")
+        layer = self.layers["map"][1]
+        with tempfile.TemporaryDirectory(dir=self.folder) as d:
+            f = Path(d) / "map.nii"
+            save_volume(layer.volume, f)
+            with open(f, "r+b") as out:  # the place of a crop inside the whole volume
+                for at, place in zip((292, 308, 324), layer.origin):
+                    out.seek(at)
+                    out.write(struct.pack("<f", place))
+            return gzip.compress(f.read_bytes(), 4)
+
+    def _everything(self, stem):
+        from . import share
+
+        files = [
+            *self._graph_files(self.graph, f"{stem}_graph.csv"),
+            *self._graph_files(self.graph, f"{stem}_graph.npz"),
+        ]
+        if self.graph is not self.made:
+            files += self._graph_files(self.made, f"{stem}_graph_as_made.npz")
+        files.append(self.export("vessels"))
+        files.append(self.export("glb"))
+        if "map" in self.layers:
+            files.append(self.export("map"))
+        files.append((f"{stem}.html", share.page(self)))
+        files.append(("how_this_was_made.txt", share.method(self).encode()))
+        return _zip(files)
+
+
+def _zip(files) -> bytes:
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files:
+            z.writestr(name, data)
+    return packed.getvalue()
+
+
+def _saved_graph(path):
+    """The graph in a file written by VesselGraph.save, or None when the file holds something else."""
+    if path.suffix.lower() == ".npz":
+        try:
+            with np.load(path, allow_pickle=False) as z:
+                if not {"positions", "radii", "edges"} <= set(z.files):
+                    return None
+        except (ValueError, OSError, zipfile.BadZipFile):
+            return None
+    try:
+        return load(path)
+    except (KeyError, TypeError, json.JSONDecodeError):
+        raise ValueError(f"{path.name} is not a graph saved by vascgraph") from None
+
+
+def uploaded(folder: Path) -> Path:
+    """What to open after an upload: the only file, the header of a pair, or the folder of slices."""
+    while True:
+        inside = [p for p in folder.iterdir() if not p.name.startswith(".")]
+        if len(inside) != 1:
+            break
+        if inside[0].is_file():
+            return inside[0]
+        if inside[0].name.lower().endswith(".zarr"):
+            return inside[0]
+        folder = inside[0]
+    if not inside:
+        raise ValueError("nothing was uploaded")
+    heads = [p for p in inside if p.suffix.lower() in _HEADERS]
+    return heads[0] if len(heads) == 1 else folder

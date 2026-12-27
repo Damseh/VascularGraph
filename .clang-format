@@ -1,0 +1,4 @@
+BasedOnStyle: Google
+ColumnLimit: 140
+SortIncludes: false
+AllowShortFunctionsOnASingleLine: Inline
