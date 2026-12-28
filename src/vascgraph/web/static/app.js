@@ -73,7 +73,7 @@ async function follow(now) {
   } else stage = '';
   show('work', !!busy);
   kindChanged();
-  for (const id of ['pick-file', 'pick-folder', 'browse', 'sample', 'spacing-apply', 'mask-pick', 'mask-browse', 'mask-apply', 'mask-off', 'nodes-every', 'smooth', 'share-open', 'save-all']) $(id).disabled = !!busy;
+  for (const id of ['pick-file', 'pick-folder', 'browse', 'sample', 'spacing-apply', 'mask-pick', 'mask-browse', 'mask-apply', 'mask-off', 'nodes-every', 'largest', 'smooth', 'share-open', 'save-all']) $(id).disabled = !!busy;
   if (now.error !== before.error || busy !== before.busy && !busy) fail(now.error);
   if (JSON.stringify(now.notes) !== JSON.stringify(before.notes)) $('notes').replaceChildren(...now.notes.map(t => { const p = document.createElement('p'); p.className = 'note'; p.textContent = t; return p }));
   if (now.choice && JSON.stringify(now.choice) !== JSON.stringify(before.choice)) askChoice(now.choice);
@@ -278,6 +278,8 @@ async function loadGraph() {
   $('nodes-every').value = info.node_spacing === null ? '' : [...$('nodes-every').options].some(o => o.value === String(info.node_spacing)) ? String(info.node_spacing) : 'own';
   if (info.node_spacing !== null) $('nodes-own').value = info.node_spacing;
   show('nodes-own-row', $('nodes-every').value === 'own');
+  $('largest').checked = info.largest;
+  $('largest-note').textContent = info.largest ? `Kept 1 of ${info.parts_made.toLocaleString()} parts, with ${number(info.length_share * 100)}% of the vessel length. The original graph is kept.` : 'Leaves out the small pieces that are not connected to it, for the numbers and the files below.';
   $('smooth').value = [...$('smooth').options].some(o => o.value === String(info.smooth)) ? String(info.smooth) : '1';
   const u = unitName(info.unit);
   facts('numbers', [['Vessels', info.vessels.toLocaleString()], ['Junctions', info.junctions.toLocaleString()], ['Vessel ends', info.ends.toLocaleString()], ['Loops', info.loops.toLocaleString()], ['Connected parts', info.parts.toLocaleString()], [`Total length (${u})`, number(info.total_length)], [`Mean radius (${u})`, number(info.line_radius)], [`Vessel volume (${u}³)`, number(info.volume)], ['Nodes', info.nodes.toLocaleString()], [`Mean node distance (${u})`, number(info.total_length / Math.max(1, info.edges))]]);
@@ -308,6 +310,7 @@ for (const b of document.querySelectorAll('[data-as]')) b.onclick = () => downlo
 function save(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000) }
 
 $('nodes-every').onchange = () => { const v = $('nodes-every').value; show('nodes-own-row', v === 'own'); if (v !== 'own') order('api/nodes', { spacing: v ? +v : null }) };
+$('largest').onchange = () => order('api/largest', { only: $('largest').checked });
 $('nodes-own-row').onsubmit = e => { e.preventDefault(); order('api/nodes', { spacing: +$('nodes-own').value }) };
 
 $('share-open').onclick = () => {

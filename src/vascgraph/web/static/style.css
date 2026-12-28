@@ -60,11 +60,11 @@ dialog{border:1px solid var(--line);border-radius:10px;padding:20px;width:min(64
 #files-list button{width:100%;border:0;border-radius:0;justify-content:space-between;gap:16px;white-space:normal;text-align:left}#files-list span{color:var(--quiet);font-size:13px;white-space:nowrap}
 #files .row:last-child{margin-top:8px}#ask-body{display:grid;gap:8px;margin-bottom:12px;max-height:50vh;overflow-y:auto}
 textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:8px;width:100%;resize:vertical}
-dialog form{gap:10px}#nodes-form{display:grid;gap:6px;margin-bottom:8px}#share-head{margin:16px 0 0}
+dialog form{gap:10px}#nodes-form,#largest-form{display:grid;gap:6px;margin-bottom:8px}#share-head{margin:16px 0 0}
 form.row{flex-direction:row}.files{display:grid;grid-template-columns:84px 1fr;gap:8px;align-items:center;font-size:14px}.files span{color:var(--quiet)}.files button{padding:0 10px}
 #smooth-row,#graph-3d{display:grid;gap:6px}
 #bar{position:absolute;right:268px;bottom:16px;display:grid;justify-items:center;gap:4px;font-size:14px;pointer-events:none;text-shadow:0 0 4px #000}#bar i{height:4px;background:currentColor}body.wide #bar{right:16px}
 #space.white~#bar,#space.white~#legend{color:#17191f;text-shadow:0 0 4px #fff}
 #shared-notes{white-space:pre-wrap;overflow-wrap:anywhere}#shared-method{font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
-body.shared :is(.step,#open-panel,#run-panel,#nodes-form,#share-open,#share-help,#save-all,#files-graph,#files-surface,#save-map){display:none!important}
+body.shared :is(.step,#open-panel,#run-panel,#nodes-form,#largest-form,#share-open,#share-help,#save-all,#files-graph,#files-surface,#save-map){display:none!important}
 @media(max-width:820px){html,body{height:auto}body{display:block}aside{border-right:0;overflow:visible}main{height:85vh;border-top:1px solid var(--line)}#display{width:200px}#bar{right:216px}button,.button,.choice label{min-height:44px}}

@@ -73,6 +73,12 @@ def method(session) -> str:
         else:
             more = "".join(f", {k}={v!r}" for k, v in (info.get("options") or {}).items())
             code.append(f"graph = vascgraph.extract({name}, {size}{more})")
+    kept = info.get("largest_part")
+    if kept:
+        out.append(
+            f"Only the largest of {kept['parts']} connected parts, with {kept['length_share']:.1%} of the length"
+        )
+        code.append("graph = graph.largest_part()")
     if info.get("node_spacing"):
         step = info["node_spacing"]
         if info.get("spacing"):

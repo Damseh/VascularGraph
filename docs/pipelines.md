@@ -35,6 +35,7 @@ result = vascgraph.process(
     segment="vesselfm",
     segment_options=dict(threshold=0.4),
     extract_options=dict(margin=24),
+    largest_part=True,            # without the small separate pieces
     node_spacing=1,
 )
 ```

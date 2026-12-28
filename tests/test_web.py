@@ -161,6 +161,12 @@ def test_measurements_agree_with_the_graph(graph):
     assert len(sizes) == graph.n_parts and (np.diff(sizes) <= 0).all()
 
 
+def test_parts_are_numbered_by_length(two_trees):
+    graph = two_trees[1]
+    first = measure.parts(graph)[graph.edges[:, 0]] == 0
+    assert graph.edge_lengths[first].sum() == pytest.approx(graph.largest_part().total_length)
+
+
 def test_closed_loop_and_empty_graph():
     ring = vascgraph.VesselGraph([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [1, 1, 1], [[0, 1], [1, 2], [2, 0]])
     v = measure.vessels(ring)
@@ -263,6 +269,36 @@ def test_from_file_to_graph(page, tree_file, graph):
     page.post("/api/open", dict(path=str(f)))
     s = page.wait()
     assert s["error"] is None and s["source"]["name"] == "tree.npy" and s["graph"]
+
+
+def test_largest_part(page, two_trees):
+    volume, both = two_trees
+    session = page.server.session
+    session.show(volume, both)
+    page.wait()
+    info = page.get("/api/graph/info")
+    assert info["parts"] == info["parts_made"] == 2 and info["largest"] is False
+    page.post("/api/nodes", dict(spacing=2))
+    page.wait()
+    page.post("/api/largest", dict(only=True))
+    assert page.wait()["error"] is None
+    info = page.get("/api/graph/info")
+    assert (info["parts"], info["parts_made"], info["largest"], info["node_spacing"]) == (1, 2, True, 2)
+    assert info["length_share"] == pytest.approx(both.largest_part().total_length / both.total_length)
+    # the other choices leave this one as it is
+    page.post("/api/look", dict(smooth=2))
+    page.wait()
+    page.post("/api/nodes", dict(spacing=None))
+    page.wait()
+    assert page.get("/api/graph/info")["largest"] and session.graph.n_parts == 1
+    files = zipfile.ZipFile(io.BytesIO(page.get("/api/export/all")))
+    assert "two_graph_as_made.npz" in files.namelist()
+    text = files.read("how_this_was_made.txt").decode()
+    assert "largest of 2 connected parts" in text and "graph = graph.largest_part()" in text
+    page.post("/api/largest", dict(only=False))
+    page.wait()
+    np.testing.assert_array_equal(session.graph.positions, both.positions)
+    assert page.ask("POST", "/api/largest", dict(only="yes"))[0].status == 400
 
 
 def test_crop_keeps_places(page, tree_file):

@@ -15,6 +15,15 @@ def graph(tree):
     return vascgraph.extract(tree[0])
 
 
+@pytest.fixture(scope="session")
+def two_trees(tree):
+    """A vessel map with the tree and a short separate vessel, and its graph."""
+    data = np.pad(tree[0].astype("u1"), ((0, 0), (0, 0), (0, 24)))
+    data[20:60, 44:51, 106:113] = 1
+    volume = vascgraph.Volume(data, (1, 1, 1), "um", "two.nii.gz")
+    return volume, vascgraph.extract(volume)
+
+
 def tube(radius, size=48, direction=(1, 0.3, 0.2), axis_order="zyx"):
     """A straight tube through the middle of a cube. Its axis is given as x, y, z."""
     d = np.array(direction, float)

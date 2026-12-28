@@ -147,6 +147,30 @@ class VesselGraph:
         spacing = self.info.get("spacing")
         return float(min(spacing)) if spacing else None
 
+    def largest_part(self) -> VesselGraph:
+        """A new graph with only the largest connected part. This graph stays as it is.
+
+        The largest part is the one with the greatest total vessel length. The small pieces that are not connected to
+        it are left out. ``info["largest_part"]`` of the new graph says how many ``parts`` there were and which share
+        of the vessel length was kept, as ``length_share``.
+        """
+        info = dict(self.info)
+        if self.n_parts < 2:
+            info.setdefault("largest_part", dict(parts=self.n_parts, length_share=1.0))
+            return VesselGraph(self.positions, self.radii, self.edges, self.unit, info)
+        lengths = np.bincount(self.parts[self.edges[:, 0]], self.edge_lengths, self.n_parts)
+        inside = self.parts == lengths.argmax()
+        number = np.cumsum(inside) - 1
+        share = float(lengths.max() / lengths.sum()) if lengths.any() else 1.0
+        info["largest_part"] = dict(parts=self.n_parts, length_share=share)
+        return VesselGraph(
+            self.positions[inside],
+            self.radii[inside],
+            number[self.edges[inside[self.edges[:, 0]]]],
+            self.unit,
+            info,
+        )
+
     def resample(self, spacing: float = 1.0, *, voxels: bool = True) -> VesselGraph:
         """A new graph with nodes at equal distances along each vessel. This graph stays as it is.
 

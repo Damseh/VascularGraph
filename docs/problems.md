@@ -41,6 +41,7 @@ vessel map, everything above `threshold` is vessel, so check that the background
 
 **There are many small parts.** The vessel map has gaps. Lower the `threshold` of `segment`, or improve your own segmentation.
 Colour by connected part in the browser interface to see where they are.
+`graph.largest_part()` keeps only the main vessel tree.
 
 **Skin or bone of the head shows up as vessels.** Use a brain mask. See
 [Whole-head scans](segmentation.md#whole-head-scans-use-a-brain-mask).

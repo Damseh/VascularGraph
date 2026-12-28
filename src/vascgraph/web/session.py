@@ -70,7 +70,9 @@ class Session:
         self.inside: np.ndarray | None = None  # the part of the volume that the mask keeps
         self.layers: dict[str, tuple[int, Layer]] = {}
         self.made: VesselGraph | None = None  # the graph as it was made or opened
-        self.graph: VesselGraph | None = None  # the same, or with nodes at equal distances
+        self.graph: VesselGraph | None = (
+            None  # the same, or its largest part, or with nodes at equal distances
+        )
         self.graph_id = 0
         self.graph_file: str | None = None  # the file of the graph, when it was opened and not made here
         self.vessels: dict | None = None
@@ -377,24 +379,31 @@ class Session:
     _graph_scale = 1.0
 
     def nodes(self, spacing=None):
-        """Nodes at this distance along each vessel, in voxels, or with None the graph as it was made."""
-        made = self._need_graph()
+        """Nodes at this distance along each vessel, in voxels, or with None the nodes as they were made."""
+        made, largest = self._need_graph(), self.about["largest"]
         if spacing is not None:
             spacing = float(spacing)
             if not 0.05 <= spacing <= 1000:
                 raise ValueError("the distance between nodes must be between 0.05 and 1000 voxels")
-        self._start("Placing the nodes", lambda: self._show_graph(made, spacing))
+        self._start("Placing the nodes", lambda: self._show_graph(made, spacing, largest))
+
+    def largest(self, only):
+        """Only the largest connected part, or every part."""
+        if not isinstance(only, bool):
+            raise TypeError("only must be true or false")
+        made, spacing = self._need_graph(), self.about["node_spacing"]
+        self._start("Choosing the parts", lambda: self._show_graph(made, spacing, only))
 
     def look(self, smooth):
         """How smooth the vessels are drawn. The graph stays as it is."""
         smooth = float(smooth)
         if not 0 <= smooth <= 10:
             raise ValueError("smooth must be between 0 and 10")
-        made, spacing = self._need_graph(), self.about["node_spacing"]
+        made, spacing, largest = self._need_graph(), self.about["node_spacing"], self.about["largest"]
 
         def work():
             self.smooth = smooth
-            self._show_graph(made, spacing)
+            self._show_graph(made, spacing, largest)
 
         self._start("Smoothing the vessels", work)
 
@@ -403,15 +412,17 @@ class Session:
             raise ValueError("make or open a graph first")
         return self.made
 
-    def _show_graph(self, made, spacing=None):
+    def _show_graph(self, made, spacing=None, largest=False):
         self.progress("Measuring vessels", 0, 1)
         graph = made
         if not (self.source and self.source["spacing"]):
             # without a volume, make the finest vessels about a voxel and a half thick
             r = float(np.percentile(graph.radii, 10)) if graph.n_nodes else 1.0
             self._graph_scale = 1.5 / r if r > 0 else 1.0
+        if largest:
+            graph = graph.largest_part()
         if spacing is not None:
-            graph = made.resample(spacing / self.scale(), voxels=False)
+            graph = graph.resample(spacing / self.scale(), voxels=False)
         vessels = measure.vessels(graph)
         self.progress("Drawing the vessels", 0, 1)
         drawing = measure.drawing(graph, vessels, self.scale(), self.smooth)
@@ -427,6 +438,9 @@ class Session:
             seconds=graph.info.get("seconds"),
             scale=self.scale(),
             node_spacing=spacing,
+            largest=largest,
+            parts_made=made.n_parts,
+            length_share=graph.info["largest_part"]["length_share"] if largest else 1.0,
             voxel_known=bool(made.voxel),
             smooth=self.smooth,
             **drawing.pop("info"),

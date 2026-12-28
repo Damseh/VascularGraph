@@ -145,6 +145,9 @@ def _batch(argv) -> int:
     p.add_argument(
         "--margin", type=int, default=16, help="at least the largest vessel radius in voxels (default 16)"
     )
+    p.add_argument(
+        "--largest-part", action="store_true", help="keep only the largest connected part of each graph"
+    )
     p.add_argument("--node-spacing", type=float, metavar="N", help="nodes at equal distances, N voxels apart")
     p.add_argument("--save", default="npz,csv,vessels,map", metavar="LIST",
                    help=f"files for each scan, from {','.join(FILES)} (default: npz,csv,vessels,map)")  # fmt: skip
@@ -154,6 +157,9 @@ def _batch(argv) -> int:
         p.error("--dark and --probability need --segment")
     chosen = dict(vessels="dark" if a.dark else None, threshold=a.probability)
     chosen = {k: v for k, v in chosen.items() if v is not None}
+
+    # named only when it is on, so that results from before this option still count as finished
+    after = dict(largest_part=True) if a.largest_part else {}
 
     def report(row):
         if row["status"] == "failed":
@@ -167,7 +173,7 @@ def _batch(argv) -> int:
             a.scans[0] if len(a.scans) == 1 else a.scans, a.out, overwrite=a.overwrite, save=a.save.split(","),
             report=report, segment=a.segment, spacing=a.spacing, unit=a.unit, node_spacing=a.node_spacing,
             read_options=None if a.channel is None else dict(channel=a.channel), segment_options=chosen or None,
-            extract_options=dict(margin=a.margin), progress=_progress(),
+            extract_options=dict(margin=a.margin), progress=_progress(), **after,
         )  # fmt: skip
         failed = sum(r["status"] == "failed" for r in rows)
         print(f"{len(rows) - failed} of {len(rows)} scans are done. Table: {a.out}/summary.csv")

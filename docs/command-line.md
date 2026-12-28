@@ -64,6 +64,7 @@ See [Make the graph](graph.md#settings) for when to change these.
 
 | Option | Meaning |
 |---|---|
+| `--largest-part` | Keep only the largest connected part of the graph, and leave out the small separate pieces |
 | `--node-spacing N` | Put the nodes at equal distances along each vessel, N voxels apart |
 | `--surface FILE` | Also save smooth vessel walls, as `.glb`, `.ply` or `.stl` |
 | `--quiet` | Print nothing but errors |
@@ -98,7 +99,7 @@ vascgraph batch scans --out results --segment vesselfm
 | `--out FOLDER` | Folder for the results and `summary.csv`. Always needed |
 | `--save LIST` | Files for each scan, with commas between: `npz`, `json`, `csv`, `vessels`, `graphml`, `vtp`, `swc`, `glb`, `ply`, `stl`, `map`. `npz,csv,vessels,map` unless you change it |
 | `--overwrite` | Run finished scans again |
-| `--segment`, `--dark`, `--probability`, `--spacing`, `--unit`, `--channel`, `--margin`, `--node-spacing` | As above, the same for all scans |
+| `--segment`, `--dark`, `--probability`, `--spacing`, `--unit`, `--channel`, `--margin`, `--largest-part`, `--node-spacing` | As above, the same for all scans |
 
 It ends with 1 when a scan failed.
 

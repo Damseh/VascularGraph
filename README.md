@@ -86,6 +86,8 @@ graph, check the graph on the slices and click a vessel to measure it.
   graph and all numbers stay as the method made them. **Draw as** also offers a tube for each link and the bare centrelines.
 - **Distance between nodes.** Puts the nodes at equal steps along each vessel, 0.5, 1 or 2 voxels or your own value. The
   original graph is kept, and **As made by the method** brings it back.
+- **Keep only the largest connected part.** Leaves out the small pieces that are not connected to the main vessel tree, and
+  says how much of the vessel length is left. The original graph is kept.
 - **Share as one page.** Saves one HTML file with the 3D view, the slices, the numbers and your notes. It opens in any
   current browser without VascGraph and without internet, so you can send it to a colleague.
 - **Save everything.** A .zip with the tables, the graph, the 3D surface, the vessel map, the page and a text that says
