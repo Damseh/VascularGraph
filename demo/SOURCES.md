@@ -8,11 +8,13 @@ The scans in the table may be shared publicly, except the deep two-photon stack.
 | Two-photon, deep stack | Two-photon microscopy of the mouse brain. See the publications below | Not included. No licence for reuse | vesselFM |
 | MRI | Subject 01 at 10.5 T, third echo, from [OpenNeuro ds007418](https://openneuro.org/datasets/ds007418), Liu et al. 2026, [doi:10.1002/mrm.70366](https://doi.org/10.1002/mrm.70366) | CC0 | vesselFM |
 | MR angiography | Subject 000, a healthy control, from [OpenNeuro ds003949](https://openneuro.org/datasets/ds003949), Di Noto et al. 2023, [doi:10.1007/s12021-022-09597-0](https://doi.org/10.1007/s12021-022-09597-0) | CC0 | VesselSim |
+| Blood flow | The sample `mra` of the package: a piece at the base of the brain from the same OpenNeuro ds003949 | CC0 | VesselSim |
 | Video of directed graphs, `flow.mp4` and `images/flow.webp` | The sample `mra` of the package: a piece at the base of the brain from the same OpenNeuro ds003949 | CC0 | VesselSim |
+| Video of a two-photon stack, `two-photon.mp4` and `images/two-photon-film.webp` | The deep two-photon stack above. See the publications below | Not included. No licence for reuse | vesselFM |
 
 **Models.** [vesselFM](https://github.com/bwittmann/vesselFM) (Wittmann et al.) is limited to research and non-commercial use, and its
 [terms](https://huggingface.co/bwittmann/vesselFM/blob/main/LICENSE) also cover what it makes. So `data/two-photon.bin`, `data/mri.bin`,
-`data/method.bin`, `data/two-photon-deep.bin` and the pictures of these examples are **not** under the MIT licence of this repository: use them for research and
+`data/method.bin`, `data/two-photon-deep.bin`, the video of the two-photon stack and the pictures of these examples are **not** under the MIT licence of this repository: use them for research and
 non-commercial purposes only. [VesselSim](https://huggingface.co/e-rain/VesselSim) is CC BY 4.0. The brain masks were made with
 [SynthStrip](https://doi.org/10.1016/j.neuroimage.2022.119474) (Hoopes et al. 2022).
 
@@ -50,3 +52,9 @@ deep two-photon stack holds only the graph and the walls.
 - **Video of directed graphs.** The real browser interface, filmed step by step. Waiting times are cut, and finding the vessels, about 40 seconds
   on 4 processor cores, is sped up. Sources and sinks are the suggestions of VascGraph from the vessel widths, not checked by an expert.
   Sink 2 (node 36) is changed to a source only to show how. The commands at the end give the same graph, directions and levels.
+- **Blood flow, in the 3D demo.** The light in the vessels shows the direction only, not the speed. In the MR angiography piece, the sources and
+  sinks are the suggestions of VascGraph. In the deep stack, the widest vessel tree is the source and all other wide ends are sinks.
+- **Video of a two-photon stack.** The real browser interface, filmed step by step with the deep stack above. The voxel size, 1.2 x 1.2 x 2.0 µm, is given first,
+  and vesselFM runs with "Look for thick vessels too" and a block overlap of 24. Waiting times are cut or sped up. The sources and sinks were
+  picked from the suggested wide ends: the widest vessel tree is the source, all others are sinks. No expert has checked them. The last part, the
+  light and the travel inside, is drawn with the 3D demo from the graph that was made in the film.
