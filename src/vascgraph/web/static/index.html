@@ -89,13 +89,34 @@
     <dl id="numbers"></dl>
     <h3>Vessel length by radius</h3>
     <svg id="radii" role="img" aria-label="Vessel length by radius"></svg>
-    <h2 id="share-head"><span class="step">4. </span>Share and save</h2>
+    <h2 id="flow-head"><span class="step">4. </span>Blood flow direction</h2>
+    <div id="flow-panel">
+      <p class="quiet" id="flow-help">Set where blood enters (sources) and where it leaves (sinks). Every vessel then gets a direction and a branching level, ready for a flow simulation.</p>
+      <div id="flow-find">
+        <label for="shows">This scan shows</label>
+        <select id="shows"><option value="arteries">Arteries, as in MR or CT angiography<option value="veins">Veins<option value="both">Arteries, capillaries and veins</select>
+        <div class="row"><button id="suggest">Suggest for me</button><button id="ask-ai">Ask AI</button></div>
+        <p class="quiet">Or click a vessel in the 3D view near its open end.</p>
+      </div>
+      <p id="flow-note" class="note" role="status" hidden></p>
+      <h3 id="marks-head" hidden></h3>
+      <ul id="marks" aria-label="Sources and sinks" hidden></ul>
+      <div id="flow-change" hidden>
+        <div class="row" id="others"><span>All other ends</span><button id="others-sink">Sinks</button><button id="others-source">Sources</button></div>
+        <div class="row"><button id="marks-clear">Remove all</button><button id="marks-undo">Undo changes</button></div>
+        <div id="from-row"><label for="levels-from">Count branching levels from</label><select id="levels-from"><option value="sources">The sources<option value="sinks">The sinks</select></div>
+        <button id="direct" class="main">Make the directed graph</button>
+        <p id="direct-note" class="quiet"></p>
+      </div>
+      <dl id="flow-numbers" hidden></dl>
+    </div>
+    <h2 id="share-head"><span class="step">5. </span>Share and save</h2>
     <button id="share-open" class="main">Share as one page</button>
     <p id="share-help" class="quiet">One file with this 3D view, the slices and the numbers. It opens in any browser, and others need not install anything.</p>
     <p id="share-done" class="note" hidden></p>
     <button id="save-all" data-as="all">Save everything (.zip)</button>
     <div class="files"><span>Tables</span><div class="row wrap"><button data-as="csv">Nodes and links (.csv)</button><button data-as="vessels">Vessels (.csv)</button></div></div>
-    <div class="files" id="files-graph"><span>Graph</span><div class="row wrap"><button data-as="npz">.npz</button><button data-as="json">.json</button><button data-as="graphml">.graphml</button></div></div>
+    <div class="files" id="files-graph"><span>Graph</span><div class="row wrap"><button data-as="npz">.npz</button><button data-as="json">.json</button><button data-as="graphml">.graphml</button><button data-as="vtp" title="ParaView, VTK">.vtp</button><button data-as="swc" title="Trees only: loops are opened">.swc</button></div></div>
     <div class="files" id="files-surface"><span>3D surface</span><div class="row wrap"><button data-as="glb" title="PowerPoint, Blender">.glb</button><button data-as="ply" title="ParaView, MeshLab">.ply</button><button data-as="stl" title="3D printing, simulation">.stl</button></div></div>
     <div class="files" id="save-map" hidden><span>Vessel map</span><div class="row wrap"><button data-as="map">.nii.gz</button></div></div>
   </section>
@@ -115,8 +136,10 @@
       <div id="slice-bar"><div class="choice"><label><input type="radio" name="axis" value="z" checked>z</label><label><input type="radio" name="axis" value="y">y</label><label><input type="radio" name="axis" value="x">x</label></div><input id="slice-at" type="range" min="0" value="0" aria-label="Slice"><output id="slice-out"></output><button id="slice-in" aria-label="Zoom in">+</button><button id="slice-away" aria-label="Zoom out">−</button></div></div>
     <p id="empty">Open a volume to begin</p>
     <div id="legend" hidden><span id="legend-low"></span><i></i><span id="legend-high"></span></div>
+    <div id="level-legend" hidden></div>
+    <div id="labels" aria-hidden="true"></div>
     <div id="bar" hidden><span id="bar-text"></span><i id="bar-line"></i></div>
-    <div id="vessel" hidden><button id="vessel-close" aria-label="Close">×</button><h2 id="vessel-name"></h2><dl id="vessel-numbers"></dl></div>
+    <div id="vessel" hidden><button id="vessel-close" aria-label="Close">×</button><h2 id="vessel-name"></h2><dl id="vessel-numbers"></dl><div id="end" hidden><h3 id="end-name"></h3><div class="choice" role="radiogroup" aria-labelledby="end-name"><label><input type="radio" name="end-role" value="source">Source</label><label><input type="radio" name="end-role" value="sink">Sink</label><label><input type="radio" name="end-role" value="">Neither</label></div></div></div>
     <form id="display" hidden>
       <div id="volume-display"><h2>Volume</h2>
         <div id="style" class="choice"><label><input type="radio" name="style" value="brightest" checked>See through</label><label><input type="radio" name="style" value="surface">Surface</label></div>
@@ -126,7 +149,10 @@
       <div id="graph-display" hidden><h2>Vessels</h2>
         <label for="drawn">Draw as</label><select id="drawn"><option value="smooth">Smooth walls<option value="exact">Tube for each link<option value="lines">Centrelines</select>
         <div id="smooth-row"><label for="smooth">Smoothing</label><select id="smooth"><option value="0.5">Light<option value="1" selected>Normal<option value="2">Strong</select></div>
-        <div id="graph-3d"><label for="colour">Colour by</label><select id="colour"><option value="radius">Radius<option value="vessel">Vessel<option value="part">Connected part<option value="one">One colour</select>
+        <div id="graph-3d"><label for="colour">Colour by</label><select id="colour"><option value="radius">Radius<option value="vessel">Vessel<option value="level" id="colour-level" disabled>Branching level<option value="part">Connected part<option value="one">One colour</select>
+        <div id="flow-display" hidden><label for="most">Levels in colour: <output id="most-out"></output></label><input id="most" type="range" min="1" value="1">
+        <label class="check"><input id="arrows" type="checkbox" checked>Flow arrows</label><p class="quiet">Grey arrows are estimates: in a loop, the direction depends on the radii.</p></div>
+        <label class="check" id="labels-row" hidden><input id="labels-on" type="checkbox" checked>Source and sink labels</label>
         <label class="check"><input id="junctions" type="checkbox">Junctions</label><label class="check"><input id="ends" type="checkbox">Vessel ends</label><label class="check"><input id="nodes" type="checkbox">Nodes</label>
         <div id="back" class="choice"><label><input type="radio" name="back" value="black" checked>Black</label><label><input type="radio" name="back" value="white">White background</label></div></div></div>
       <div id="crop-display"><h2>Crop</h2><div id="crop"></div><button type="button" id="crop-reset">Show all</button></div>
@@ -139,7 +165,15 @@
 <dialog id="ask"><form method="dialog" id="ask-form"><h2 id="ask-title"></h2><div id="ask-body"></div><div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="main">Open</button></div></form></dialog>
 <dialog id="share"><form method="dialog"><h2>Share as one page</h2><label for="share-title">Title</label><input id="share-title" maxlength="200"><label for="share-notes">Notes <span class="quiet">for example the sample, the microscope or your question</span></label><textarea id="share-notes" rows="4" maxlength="5000"></textarea>
 <label class="check" id="share-image-row"><input id="share-image" type="checkbox" checked>Include the raw image, at a lower resolution when it is large</label><p class="quiet">Anyone who gets the file can see everything in it.</p><div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="main" id="share-ok">Save the page</button></div></form></dialog>
-<dialog id="photo"><form method="dialog"><h2>Save picture</h2><label for="photo-size">Size</label><select id="photo-size"><option value="1">As on the screen<option value="2" selected>2 times larger<option value="4">4 times larger, for print</select><label class="check"><input id="photo-bar" type="checkbox" checked>Scale bar</label><label class="check"><input id="photo-legend" type="checkbox" checked>Colour legend</label><div class="row"><button value="cancel">Cancel</button><button value="ok" class="main">Save</button></div></form></dialog>
+<dialog id="photo"><form method="dialog"><h2>Save picture</h2><label for="photo-size">Size</label><select id="photo-size"><option value="1">As on the screen<option value="2" selected>2 times larger<option value="4">4 times larger, for print</select><label class="check"><input id="photo-bar" type="checkbox" checked>Scale bar</label><label class="check"><input id="photo-legend" type="checkbox" checked>Colour legend</label><label class="check" id="photo-labels-row"><input id="photo-labels" type="checkbox" checked>Source and sink labels</label><div class="row"><button value="cancel">Cancel</button><button value="ok" class="main">Save</button></div></form></dialog>
+<dialog id="ai"><form method="dialog"><h2>Ask AI for sources and sinks</h2>
+<p>An AI model studies the measurements of this graph and proposes sources and sinks with reasons. You check them before they are used.</p>
+<label for="ai-about">About the scan <span class="quiet">organ, species, method, and which way x, y and z point</span></label><textarea id="ai-about" rows="3" maxlength="4000" placeholder="Example: mouse cortex, two-photon. z = 0 is the brain surface."></textarea>
+<label for="ai-key">Your Anthropic API key</label><input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"><p id="ai-key-set" class="quiet" hidden>This computer already has a key in ANTHROPIC_API_KEY. Leave this empty to use it.</p>
+<p class="quiet">Each request is paid from your own account at Anthropic. VascGraph does not save the key.</p>
+<p class="quiet"><strong>Sent to Anthropic:</strong> positions, radii and lengths of vessels, and what you write above. <strong>Not sent:</strong> the image and the file name.</p>
+<p id="ai-missing" class="note" hidden>This needs one more package. Install it with <code>pip install "anthropic&gt;=2.2"</code> and start VascGraph again.</p>
+<div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="main" id="ai-ok">Ask</button></div></form></dialog>
 <script type="module" src="static/app.js"></script>
 </body>
 </html>

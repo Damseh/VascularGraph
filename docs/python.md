@@ -16,6 +16,7 @@ parts work together.
 - **Find the vessels:** [`segment`](#segment), [`MODELS`](#models), [`download_weights`](#download_weights), [`read_mask`](#read_mask), [`apply_mask`](#apply_mask)
 - **Make the graph:** [`extract`](#extract), [`Settings`](#settings)
 - **The graph:** [`VesselGraph`](#vesselgraph), [`load`](#load), [`compare`](#compare), [`diadem`](#diadem)
+- **Blood flow:** [`suggest_openings`](#suggest_openings), [`Opening`](#opening), [`DirectedGraph`](#directedgraph)
 - **Surfaces:** [`SurfaceMesh`](#surfacemesh)
 - **The browser interface:** [`view`](#view)
 - **Try it out:** [`check`](#check), [`sample`](#sample), [`sample_mask`](#sample_mask), [`SAMPLES`](#samples), [`synthetic_vessels`](#synthetic_vessels)
@@ -317,6 +318,8 @@ at each node, and `edges` pairs of node numbers. All lengths are in `unit`.
 |---|---|
 | `n_nodes` | Number of nodes |
 | `n_edges` | Number of edges |
+| `sources` | Numbers of the nodes where blood enters, set by `directed` or in `info["sources"]`. |
+| `sinks` | Numbers of the nodes where blood leaves, set by `directed` or in `info["sinks"]`. |
 | `degrees` | Number of links at each node. |
 | `junctions` | Numbers of the nodes where vessels branch. Side branches that leave within about half a vessel radius of each other count as one. |
 | `ends` | Numbers of the nodes where a vessel ends. |
@@ -358,7 +361,7 @@ resample(spacing=1.0, *, voxels=True)
 
 A new graph with nodes at equal distances along each vessel. This graph stays as it is.
 
-Junctions and vessel ends keep their places. The nodes between them are set on the same centreline, with
+Junctions, vessel ends, sources and sinks keep their places. The nodes between them are set on the same centreline, with
 the radius found there. A vessel must hold a whole number of steps, so its step is the nearest one to
 `spacing` that fits. A vessel shorter than `spacing` becomes one link.
 
@@ -366,6 +369,28 @@ the radius found there. A vessel must hold a whole number of steps, so its step 
 |---|---|
 | `spacing` | Distance between nodes, such as 0.5, 1 or 2. |
 | `voxels` | `spacing` counts sides of the finest voxel. Otherwise it is a length in `unit`. |
+
+### VesselGraph.directed
+
+```python
+directed(sources=None, sinks=None, *, levels_from=None)
+```
+
+A new graph in which every edge points the way the blood flows, with branching levels.
+
+Returns a `DirectedGraph` with the same nodes. This graph stays as it is.
+`suggest_openings` helps to find the sources and sinks.
+
+With sinks, the directions come from a pressure that is 1 at every source and 0 at every sink, in vessels with
+the resistance of their radii and lengths (Poiseuille). Networks with loops, such as capillaries, need this.
+Without sinks, blood runs away from the nearest source, which is right for a tree such as arteries in an MR
+angiogram. With sinks alone, blood runs to the nearest one, for veins, and the levels count from there.
+
+| Parameter | Meaning |
+|---|---|
+| `sources` | Numbers of the nodes where blood enters. Default: those in `info["sources"]`. |
+| `sinks` | Numbers of the nodes where blood leaves. Default: those in `info["sinks"]`. |
+| `levels_from` | `"sources"`, or `"sinks"` to count the branching levels from the trunk of a vein. Default: the sources, when there are any. |
 
 ### VesselGraph.smooth
 
@@ -407,6 +432,8 @@ to_networkx()
 
 The graph as a networkx.Graph with x, y, z and radius on nodes and length on edges.
 
+A `DirectedGraph` becomes a networkx.DiGraph, with its levels and flow on the edges too.
+
 ### VesselGraph.from_networkx
 
 ```python
@@ -416,7 +443,8 @@ from_networkx(g, unit=None)
 A graph from a networkx one, such as `to_networkx` or the first VascGraph makes.
 
 Each node needs `x`, `y` and `z`, or `pos` with the three. Its radius is `radius` or `r`, and 0
-without either. `unit` replaces the `unit` of the networkx graph.
+without either. `unit` replaces the `unit` of the networkx graph. Nodes with the `role` "source" or
+"sink" keep it, so that `directed` finds them.
 
 ### VesselGraph.to_pandas
 
@@ -426,7 +454,9 @@ to_pandas()
 
 Three pandas tables: nodes, edges, and vessels between branch points. Needs pandas.
 
-The column `vessel` of the edges is the row of the vessel table.
+The column `vessel` of the edges is the row of the vessel table. The tables of a
+`DirectedGraph` also have the levels and the flow, and its edges go `from` a node `to`
+the next.
 
 ### VesselGraph.to_scipy
 
@@ -434,7 +464,9 @@ The column `vessel` of the edges is the row of the vessel table.
 to_scipy()
 ```
 
-The links as a symmetric SciPy sparse matrix of lengths, for `scipy.sparse.csgraph` and similar.
+The links as a SciPy sparse matrix of lengths, for `scipy.sparse.csgraph` and similar.
+
+It is symmetric. That of a `DirectedGraph` goes from the row to the column only.
 
 ### VesselGraph.save
 
@@ -451,6 +483,9 @@ Write the graph. The ending sets the format, and the files written are returned.
 - `.vtp`: for ParaView and VTK: a line for each vessel, with the radius at each point
 - `.swc`: for programs that work on trees, in micrometres. Loops are opened, with a warning
 
+The files of a `DirectedGraph` also hold the directions, levels, flow, sources and sinks.
+An .swc file starts at the source and has no place for the rest.
+
 ## load
 
 ```python
@@ -460,6 +495,7 @@ load(path)
 Read a graph written by `VesselGraph.save` as `.npz` or `.json`, or a tree from an `.swc` file.
 
 Other programs write `.swc` too. Its lengths are taken as micrometres, unless VascGraph wrote another unit.
+A `DirectedGraph` comes back as one, except from `.swc`.
 
 ## compare
 
@@ -518,6 +554,96 @@ repository. Keep both in one folder.
 | `root` | x, y, z of the place where the tree starts, in the unit of the graphs. Default: the thickest vessel end of `truth`. |
 | `tolerance` | Largest distance, in the unit of the graphs, at which two points count as the same. Default: the mean vessel radius of `truth`, and at least 2 voxels. |
 | `program` | Path of `DiademMetric.jar`. Default: the environment variable `VASCGRAPH_DIADEM`. |
+
+## suggest_openings
+
+```python
+suggest_openings(graph, vessels='both')
+```
+
+Vessel ends that are likely sources and sinks, the widest first. Check them before you use them.
+
+The rules look at the radius near each vessel end, at whether the scan cuts the vessel off, and at which ends are
+joined by wide vessels. They run on this computer and use the graph alone, not the image.
+
+>>> found = vascgraph.suggest_openings(graph, "arteries")
+>>> sources = [o.node for o in found if o.role == "source"]
+>>> sinks = [o.node for o in found if o.role == "sink"]
+>>> flow = graph.directed(sources, sinks)
+
+| Parameter | Meaning |
+|---|---|
+| `graph` | The vessel graph. Its `VesselGraph.largest_part` is often the better choice. |
+| `vessels` | What the scan shows. `"arteries"`, as in MR or CT angiography: the wide ends are sources and the others are sinks. `"veins"`, as in venography: the other way round. `"both"`, as in microscopy with capillaries: only the wide ends are listed, with the role None, because the shape does not tell an artery from a vein. |
+
+**Returns:** A list of `Opening`, each with `node`, `role`, `confidence`, `reason`, `radius`, `position`,
+`at_border` and `tree`.
+
+## Opening
+
+```python
+Opening(node, role, confidence, reason, radius, position, at_border, tree)
+```
+
+A vessel end where blood may enter or leave, as `suggest_openings` gives it.
+
+## DirectedGraph
+
+```python
+DirectedGraph(
+    positions,
+    radii,
+    edges,
+    unit='voxel',
+    info=...,
+    levels=None,
+    carries=None,
+    certain=None,
+    flow=None,
+    pressure=None,
+)
+```
+
+A graph in which every edge points the way the blood flows. `VesselGraph.directed` makes it.
+
+It holds the same nodes as the graph it was made from, and each row of `edges` goes from the upstream node to the
+downstream node. For each edge there is also:
+
+- `levels`: the branching level: 1 for a vessel that leaves a source, and one more after each branch point.
+              0 where no source is connected. `info["levels_from"]` tells when they count from the sinks
+- `carries`: False in a dead end, where no blood can flow because no path from a source to a sink goes through it
+- `certain`: True where the sources and sinks alone fix the direction. In a loop it also depends on the radii,
+              or without sinks on the distances, so there it is an estimate
+- `flow`: share of all the blood that takes this edge, from 0 to 1, or None without sinks
+
+`pressure` holds a number for each node, 1 at the sources and 0 at the sinks, or None without sinks.
+Flow and pressure come from a simple model that sets the directions. They do not replace a simulation.
+
+`info["openings"]` holds why each source and sink was chosen, when that was noted in the browser interface: a
+list of dicts with `node`, `role`, `reason` and `confidence`. All of this is kept by `save`.
+
+| Property | Meaning |
+|---|---|
+| `node_levels` | The branching level at each node: the smallest of its vessels, and 0 where no source is connected. |
+
+### DirectedGraph.summary
+
+```python
+summary()
+```
+
+The main numbers of the graph, with shares of the vessel length.
+
+### DirectedGraph.without_dead_ends
+
+```python
+without_dead_ends()
+```
+
+A new graph with only the vessels that carry blood from a source to a sink, for a simulation.
+
+It has no direction yet: call `directed` on it. It needs sinks, because without them every
+vessel end counts as a place where blood leaves.
 
 ## SurfaceMesh
 

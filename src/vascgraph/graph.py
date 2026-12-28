@@ -8,8 +8,12 @@ import math
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from .flow import DirectedGraph
 
 
 @dataclass(eq=False)
@@ -43,6 +47,16 @@ class VesselGraph:
     @property
     def n_edges(self) -> int:
         return len(self.edges)
+
+    @property
+    def sources(self) -> list[int]:
+        """Numbers of the nodes where blood enters, set by :meth:`directed` or in ``info["sources"]``."""
+        return list(self.info.get("sources", []))
+
+    @property
+    def sinks(self) -> list[int]:
+        """Numbers of the nodes where blood leaves, set by :meth:`directed` or in ``info["sinks"]``."""
+        return list(self.info.get("sinks", []))
 
     @cached_property
     def degrees(self) -> np.ndarray:
@@ -162,6 +176,9 @@ class VesselGraph:
         inside = self.parts == lengths.argmax()
         number = np.cumsum(inside) - 1
         share = float(lengths.max() / lengths.sum()) if lengths.any() else 1.0
+        from .flow import _moved
+
+        info = _moved(info, inside, number)
         info["largest_part"] = dict(parts=self.n_parts, length_share=share)
         return VesselGraph(
             self.positions[inside],
@@ -174,7 +191,7 @@ class VesselGraph:
     def resample(self, spacing: float = 1.0, *, voxels: bool = True) -> VesselGraph:
         """A new graph with nodes at equal distances along each vessel. This graph stays as it is.
 
-        Junctions and vessel ends keep their places. The nodes between them are set on the same centreline, with
+        Junctions, vessel ends, sources and sinks keep their places. The nodes between them are set on the same centreline, with
         the radius found there. A vessel must hold a whole number of steps, so its step is the nearest one to
         ``spacing`` that fits. A vessel shorter than ``spacing`` becomes one link.
 
@@ -185,7 +202,7 @@ class VesselGraph:
         voxels
             ``spacing`` counts sides of the finest voxel. Otherwise it is a length in ``unit``.
         """
-        from ._engine import core
+        from .flow import _moved, marked_paths
 
         if not (math.isfinite(spacing) and spacing > 0):
             raise ValueError(f"spacing must be above zero; got {spacing}")
@@ -198,7 +215,7 @@ class VesselGraph:
             step *= self.voxel
         if not self.n_edges:
             return VesselGraph(self.positions, self.radii, self.edges, self.unit, dict(self.info))
-        path, start = core.vessel_paths(self.n_nodes, np.ascontiguousarray(self.edges))
+        path, start = marked_paths(self, [*self.sources, *self.sinks])
         first, last = start[:-1], start[1:] - 1
         walked = np.concatenate([[0], np.linalg.norm(np.diff(self.positions[path], axis=0), axis=1)])
         walked[first] = 0
@@ -237,13 +254,43 @@ class VesselGraph:
         joined = np.ones(len(nodes), bool)
         joined[head[1:] - 1] = False
         i = np.flatnonzero(joined)
-        info = {**self.info, "node_spacing": step}
+        info = {**_moved(self.info, keep, number), "node_spacing": step}
         return VesselGraph(
             np.concatenate([self.positions[keep], np.stack(middle[:3], 1)]),
             np.concatenate([self.radii[keep], middle[3]]),
             np.stack([nodes[i], nodes[i + 1]], 1),
             self.unit,
             info,
+        )
+
+    def directed(self, sources=None, sinks=None, *, levels_from=None) -> DirectedGraph:
+        """A new graph in which every edge points the way the blood flows, with branching levels.
+
+        Returns a :class:`~vascgraph.DirectedGraph` with the same nodes. This graph stays as it is.
+        :func:`~vascgraph.suggest_openings` helps to find the sources and sinks.
+
+        With sinks, the directions come from a pressure that is 1 at every source and 0 at every sink, in vessels with
+        the resistance of their radii and lengths (Poiseuille). Networks with loops, such as capillaries, need this.
+        Without sinks, blood runs away from the nearest source, which is right for a tree such as arteries in an MR
+        angiogram. With sinks alone, blood runs to the nearest one, for veins, and the levels count from there.
+
+        Parameters
+        ----------
+        sources
+            Numbers of the nodes where blood enters. Default: those in ``info["sources"]``.
+        sinks
+            Numbers of the nodes where blood leaves. Default: those in ``info["sinks"]``.
+        levels_from
+            ``"sources"``, or ``"sinks"`` to count the branching levels from the trunk of a vein. Default: the sources,
+            when there are any.
+        """
+        from .flow import direct
+
+        return direct(
+            self,
+            self.sources if sources is None else sources,
+            self.sinks if sinks is None else sinks,
+            levels_from,
         )
 
     def smooth(self, amount: float = 1.0) -> VesselGraph:
@@ -289,18 +336,34 @@ class VesselGraph:
             f"{s['loops']} loops, {s['parts']} parts, length {s['total_length']:.4g} {self.unit})"
         )
 
+    def _columns(self) -> tuple[dict, dict]:
+        """What the tables and files hold for each node and each edge besides place, radius and length."""
+        if not self.sources and not self.sinks:
+            return {}, {}
+        role = np.full(self.n_nodes, "", "U6")
+        role[self.sources], role[self.sinks] = "source", "sink"
+        return dict(role=role), {}
+
     def to_networkx(self):
-        """The graph as a networkx.Graph with x, y, z and radius on nodes and length on edges."""
+        """The graph as a networkx.Graph with x, y, z and radius on nodes and length on edges.
+
+        A :class:`~vascgraph.DirectedGraph` becomes a networkx.DiGraph, with its levels and flow on the edges too.
+        """
         try:
             import networkx as nx
         except ImportError:
             raise ImportError("this needs one more package: pip install networkx") from None
-        g = nx.Graph(unit=self.unit)
+        g = (nx.DiGraph if "level" in self._columns()[1] else nx.Graph)(unit=self.unit)
         for i, ((x, y, z), r) in enumerate(zip(self.positions.tolist(), self.radii.tolist())):
             g.add_node(i, x=x, y=y, z=z, radius=r)
         g.add_edges_from(
             (a, b, dict(length=d)) for (a, b), d in zip(self.edges.tolist(), self.edge_lengths.tolist())
         )
+        for name, values in self._columns()[0].items():
+            nx.set_node_attributes(g, dict(enumerate(values.tolist())), name)
+        for name, values in self._columns()[1].items():
+            pairs = map(tuple, self.edges.tolist())
+            nx.set_edge_attributes(g, dict(zip(pairs, values.tolist())), name)
         return g
 
     @classmethod
@@ -308,7 +371,8 @@ class VesselGraph:
         """A graph from a networkx one, such as :meth:`to_networkx` or the first VascGraph makes.
 
         Each node needs ``x``, ``y`` and ``z``, or ``pos`` with the three. Its radius is ``radius`` or ``r``, and 0
-        without either. ``unit`` replaces the ``unit`` of the networkx graph.
+        without either. ``unit`` replaces the ``unit`` of the networkx graph. Nodes with the ``role`` "source" or
+        "sink" keep it, so that :meth:`directed` finds them.
         """
         from .convert import from_networkx
 
@@ -317,17 +381,26 @@ class VesselGraph:
     def to_pandas(self):
         """Three pandas tables: nodes, edges, and vessels between branch points. Needs pandas.
 
-        The column ``vessel`` of the edges is the row of the vessel table.
+        The column ``vessel`` of the edges is the row of the vessel table. The tables of a
+        :class:`~vascgraph.DirectedGraph` also have the levels and the flow, and its edges go ``from`` a node ``to``
+        the next.
         """
         from .convert import pandas_tables
 
         return pandas_tables(self)
 
     def to_scipy(self):
-        """The links as a symmetric SciPy sparse matrix of lengths, for ``scipy.sparse.csgraph`` and similar."""
+        """The links as a SciPy sparse matrix of lengths, for ``scipy.sparse.csgraph`` and similar.
+
+        It is symmetric. That of a :class:`~vascgraph.DirectedGraph` goes from the row to the column only.
+        """
         from .convert import scipy_matrix
 
         return scipy_matrix(self)
+
+    def _arrays(self) -> dict:
+        """More arrays for the files that :func:`load` reads."""
+        return {}
 
     def save(self, path) -> list[Path]:
         """Write the graph. The ending sets the format, and the files written are returned.
@@ -338,10 +411,14 @@ class VesselGraph:
         ``.graphml``  for Gephi, Cytoscape and similar programs (needs networkx)
         ``.vtp``      for ParaView and VTK: a line for each vessel, with the radius at each point
         ``.swc``      for programs that work on trees, in micrometres. Loops are opened, with a warning
+
+        The files of a :class:`~vascgraph.DirectedGraph` also hold the directions, levels, flow, sources and sinks.
+        An .swc file starts at the source and has no place for the rest.
         """
         path = Path(path)
         kind = path.suffix.lower()
         info = json.loads(json.dumps(self.info, default=_plain))
+        of_nodes, of_edges = self._columns()
         if kind == ".npz":
             np.savez_compressed(
                 path,
@@ -350,24 +427,35 @@ class VesselGraph:
                 edges=self.edges,
                 unit=self.unit,
                 info=json.dumps(info),
+                **self._arrays(),
             )
         elif kind == ".csv":
             nodes, edges = (path.with_name(f"{path.stem}_{part}.csv") for part in ("nodes", "edges"))
             u = self.unit
             with open(nodes, "w", newline="", encoding="utf-8") as f:
                 w = csv.writer(f)
-                w.writerow(["id", f"x_{u}", f"y_{u}", f"z_{u}", f"radius_{u}", "degree"])
+                w.writerow(["id", f"x_{u}", f"y_{u}", f"z_{u}", f"radius_{u}", "degree", *of_nodes])
                 w.writerows(
-                    (i, *(f"{v:.6g}" for v in (*p, r)), d)
-                    for i, (p, r, d) in enumerate(
-                        zip(self.positions.tolist(), self.radii.tolist(), self.degrees.tolist())
+                    (i, *(f"{v:.6g}" for v in (*p, r)), d, *more)
+                    for i, (p, r, d, *more) in enumerate(
+                        zip(
+                            self.positions.tolist(),
+                            self.radii.tolist(),
+                            self.degrees.tolist(),
+                            *(_words(v) for v in of_nodes.values()),
+                        )
                     )
                 )
             with open(edges, "w", newline="", encoding="utf-8") as f:
                 w = csv.writer(f)
-                w.writerow(["a", "b", f"length_{u}"])
+                w.writerow([*(("from", "to") if of_edges else ("a", "b")), f"length_{u}", *of_edges])
                 w.writerows(
-                    (a, b, f"{d:.6g}") for (a, b), d in zip(self.edges.tolist(), self.edge_lengths.tolist())
+                    (a, b, f"{d:.6g}", *more)
+                    for (a, b), d, *more in zip(
+                        self.edges.tolist(),
+                        self.edge_lengths.tolist(),
+                        *(_words(v) for v in of_edges.values()),
+                    )
                 )
             return [nodes, edges]
         elif kind == ".json":
@@ -377,6 +465,7 @@ class VesselGraph:
                 radii=self.radii.tolist(),
                 edges=self.edges.tolist(),
                 info=info,
+                **{k: _listed(v) for k, v in self._arrays().items()},
             )
             path.write_text(json.dumps(data), encoding="utf-8")
         elif kind == ".graphml":
@@ -397,22 +486,46 @@ def load(path) -> VesselGraph:
     """Read a graph written by :meth:`VesselGraph.save` as ``.npz`` or ``.json``, or a tree from an ``.swc`` file.
 
     Other programs write ``.swc`` too. Its lengths are taken as micrometres, unless VascGraph wrote another unit.
+    A :class:`~vascgraph.DirectedGraph` comes back as one, except from ``.swc``.
     """
     path = Path(path)
     kind = path.suffix.lower()
     if kind == ".npz":
         with np.load(path, allow_pickle=False) as z:
-            return VesselGraph(
-                z["positions"], z["radii"], z["edges"], str(z["unit"]), json.loads(str(z["info"]))
-            )
+            return _read({k: z[k] for k in z.files}, str(z["unit"]), json.loads(str(z["info"])))
     if kind == ".json":
         d = json.loads(path.read_text(encoding="utf-8"))
-        return VesselGraph(d["positions"], d["radii"], d["edges"], d["unit"], d.get("info", {}))
+        return _read(d, d["unit"], d.get("info", {}))
     if kind == ".swc":
         from .convert import read_swc
 
         return read_swc(VesselGraph, path)
     raise ValueError(f"cannot read {path.name}: use .npz, .json or .swc")
+
+
+def _read(d, unit, info):
+    if "levels" not in d:
+        return VesselGraph(d["positions"], d["radii"], d["edges"], unit, info)
+    from .flow import FIELDS, DirectedGraph
+
+    more = {k: d[k] for k in FIELDS if d.get(k) is not None}
+    if d.get("pressure") is not None:  # .json has no word for "not a number", and files may hold null
+        more["pressure"] = [np.nan if v is None else v for v in d["pressure"]]
+    return DirectedGraph(d["positions"], d["radii"], d["edges"], unit, info, **more)
+
+
+def _listed(values):
+    """A list for a .json file, with null where a value is missing."""
+    if values.dtype.kind == "f":
+        return [None if math.isnan(v) else v for v in values.tolist()]
+    return values.tolist()
+
+
+def _words(values):
+    """A column for a .csv file: short numbers, 1 or 0 for yes or no, and nothing where a value is missing."""
+    if values.dtype.kind == "f":
+        return ["" if math.isnan(v) else f"{v:.6g}" for v in values.tolist()]
+    return (values.astype(int) if values.dtype.kind == "b" else values).tolist()
 
 
 def _plain(v):

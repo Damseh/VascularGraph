@@ -14,8 +14,9 @@ opens VascGraph in your web browser. `vascgraph app scan.nii.gz` opens a file at
 
 ![The interface with a graph, coloured by radius](images/app-3d.jpg)
 
-Everything stays on your computer. The page works offline and answers that computer only. The one thing that is downloaded is
-the model that finds vessels in raw images, once.
+Your files stay on your computer. The page works offline and answers that computer only. The model that finds vessels in raw
+images is downloaded once. Nothing about your scan is sent anywhere, unless you press [Ask AI](#ask-ai), which sends measurements
+of the graph.
 
 ## 1. Open a volume
 
@@ -78,10 +79,62 @@ the other parts back.
 - **Smooth walls** draws the vessels as one surface with rounded branch points. This is for looking only: the graph and all
   numbers stay as they are.
 - **Tube for each link** and **Centrelines** show the graph as it was measured.
-- **Colour by** radius, vessel or connected part. Colouring by part shows at once where the vessel map has gaps.
+- **Colour by** radius, vessel, branching level or connected part. Colouring by part shows at once where the vessel map has gaps.
 - **Junctions**, **Vessel ends** and **Nodes** mark these points.
 
-## 4. Share and save
+## 4. Set the blood flow direction
+
+A flow simulation needs to know where blood enters the graph (**sources**) and where it leaves (**sinks**). There can be several
+of each. With them, VascGraph makes a **directed graph**: every vessel gets a direction and a branching level.
+
+![A directed graph: colours show the branching level, white marks sources and yellow marks sinks](images/app-flow.jpg)
+
+*Vessels that vesselFM found in a two-photon scan of a mouse brain. The sources were chosen only to show the page: they are not
+confirmed arteries. Scan: P. Teikari and others, [vesselNN_dataset](https://github.com/petteriTeikari/vesselNN_dataset), MIT licence.*
+
+1. **Say what the scan shows**: arteries, veins, or arteries, capillaries and veins.
+2. **Choose the sources and sinks.** Use any of these ways, and mix them:
+   - **Suggest for me** proposes them from the widths of the vessel ends. This runs on your computer.
+   - **Ask AI** lets an AI model study the graph. See [below](#ask-ai).
+   - **Click a vessel** in the 3D view near its open end, and choose Source or Sink on the card.
+   - **All other ends** makes every end without a role a sink, or a source.
+3. **Check the list.** Each source and sink has a row with its node number, its radius and the reason. Click its name to go to it
+   in the 3D view, where white marks sources, yellow marks sinks, and a label gives the name. Change its role or remove it in
+   the row.
+4. Press **Make the directed graph**.
+
+To change something later, change the roles and press **Make the directed graph again**. Until then, the view and the files show
+the earlier version, and **Undo changes** goes back to it.
+
+> **Suggestions can be wrong.** They come from the shape of the graph alone. Where a scan shows arteries and veins together, the shape
+> cannot tell one from the other, so the page asks you to decide.
+
+What the page then shows:
+
+- **Colour by branching level.** Level 1 leaves a source, and each branch point adds one. There are eight colours, and they start
+  again after level 8. **Levels in colour** turns the later levels grey.
+- **Flow arrows.** White: the sources and sinks alone fix the direction. Grey: the vessel is part of a loop, so the direction is an
+  estimate that also depends on the radii.
+- **Dead ends**: vessels that no path from a source to a sink goes through.
+
+All of this is saved in the graph files, with the sources, the sinks and the reasons. Open the saved `.npz` or `.json` file to go
+on with it. [Blood flow direction](flow.md) explains the method and the same steps in Python.
+
+### Ask AI
+
+This sends measurements of the graph to Anthropic, a company that runs AI models. It needs your own API key from
+[platform.claude.com](https://platform.claude.com), and each request is paid from your account. The model returns sources and sinks
+with reasons, and nothing is used until you press **Make the directed graph**.
+
+- **Sent:** positions, radii and lengths of vessels, and what you write about the scan.
+- **Not sent:** the image and the file name.
+- **The key** is not saved. To avoid typing it, set `ANTHROPIC_API_KEY` before you start VascGraph.
+- Anthropic keeps requests to this model for up to 30 days. Check that your data rules allow this.
+
+It needs one more package: `pip install "anthropic>=2.2"`. The Docker version has it. The text you write about the scan helps most,
+for example "mouse cortex, z = 0 is the brain surface".
+
+## 5. Share and save
 
 **Share as one page** saves one HTML file with the 3D view, the slices, the numbers and your notes. It opens in any current
 browser without VascGraph and without internet, so you can send it to a colleague. Anyone who gets the file can see everything
@@ -91,7 +144,7 @@ in it, so leave the raw image out when it should stay private.
 the result was made, with the same steps as Python code. You can also save each file alone. [Output files](files.md) describes
 them.
 
-**Save picture** saves the view, up to four times larger than on the screen, with a scale bar and a colour legend.
+**Save picture** saves the view, up to four times larger than on the screen, with a scale bar, a colour legend, and the labels of sources and sinks.
 
 ## From Python or a notebook
 

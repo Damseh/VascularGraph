@@ -590,3 +590,82 @@ def test_closes_when_told_to():
     p.stdout.readline()
     p.terminate()
     assert p.wait(20) == 0
+
+
+def test_sources_and_sinks(page, two_trees, tmp_path):
+    made = two_trees[1]
+    s = page.server.session
+    s.show(graph=made)
+    assert page.wait()["flow"] is None
+    assert page.ask("GET", "/api/flow/info")[0].status == 400
+    nodes = np.frombuffer(page.get("/api/graph/end_nodes"), "<u4").reshape(-1, 2)
+    assert nodes[:, 0].tolist() == made.ends.tolist()
+    found = page.get("/api/openings?vessels=arteries")
+    assert {o["node"] for o in found} <= set(made.ends.tolist())
+    sources = [o["node"] for o in found if o["role"] == "source"]
+    sinks = [o["node"] for o in found if o["role"] == "sink"]
+    assert page.ask("POST", "/api/direct", dict(sources=sources, sinks=sources))[0].status == 400
+    notes = [dict(node=n, reason="wide", confidence="high") for n in sources]
+    page.post("/api/direct", dict(sources=sources, sinks=sinks, notes=notes))
+    first = page.wait()
+    info = page.get("/api/flow/info")
+    assert first["error"] is None and first["flow"] and info["sources"] == len(sources)
+    assert {(m["node"], m["role"]) for m in info["marks"]} == {(n, "source") for n in sources} | {
+        (n, "sink") for n in sinks
+    }
+    levels = np.frombuffer(page.get("/api/flow/levels"), "<u4")
+    assert len(levels) == len(s.vessels["length"]) and levels.max() == info["levels"]
+    assert (levels[s.vessels["link"]] == s.flow.levels).all()
+    many = sum(len(page.get(f"/api/flow/{k}")) for k in ("arrow_levels", "estimate_levels")) // 4
+    assert len(page.get("/api/flow/arrows")) + len(page.get("/api/flow/estimates")) == many * 32
+
+    # the marks stay when the nodes change, and the files follow
+    page.post("/api/nodes", dict(spacing=2))
+    assert page.wait()["flow"] != first["flow"]
+    assert np.allclose(s.flow.positions[s.flow.sources], made.positions[sorted(sources)])
+    # the saved file holds everything, and opens again with it
+    file = tmp_path / "saved.npz"
+    file.write_bytes(page.get("/api/export/npz"))
+    back = vascgraph.load(file)
+    assert back.sources == s.flow.sources and (back.levels == s.flow.levels).all()
+    noted = {(o["node"], o["role"], o["reason"]) for o in back.info["openings"]}
+    assert noted == {(n, "source", "wide") for n in back.sources}
+    other = Server()
+    try:
+        other.session.open(file)
+        other.session.wait()
+        marks = other.session.flow_drawing["info"]["marks"]
+        assert other.session.error is None and marks[0]["why"] == "wide" and marks[0]["confidence"] == "high"
+        assert (other.session.flow.edges == back.edges).all()
+    finally:
+        other.server_close()
+        other.session.close()
+    table = page.get("/api/export/vessels").decode().splitlines()
+    assert table[0].endswith("tortuosity,links,from,to,level,carries,certain,flow")
+    held = zipfile.ZipFile(io.BytesIO(page.get("/api/export/csv")))
+    edges = next(n for n in held.namelist() if n.endswith("edges.csv"))
+    assert held.read(edges).decode().startswith("from,to,")
+    method = share.method(s)
+    code = method.split("The same in Python:\n\n")[1] if "The same in Python" in method else ""
+    assert f"directed(sources={s.flow.sources}" in code and "Sinks, where blood leaves" in method
+    text = share.page(s).decode()
+    assert 'data-name="flow/info"' in text and 'data-name="flow/levels"' in text
+
+    # marks set on the changed graph go back to the same places of the original one
+    end = int(s.graph.ends[-1])
+    place = s.graph.positions[end]
+    page.post("/api/direct", dict(sources=[end], sinks=[]))
+    page.wait()
+    page.post("/api/nodes", dict(spacing=None))
+    page.wait()
+    assert np.allclose(s.flow.positions[s.flow.sources], place)
+    page.post("/api/direct", dict(sources=[], sinks=[]))
+    assert page.wait()["flow"] is None and s.graph.sources == []
+
+
+def test_lost_marks_are_told(page, two_trees):
+    made = two_trees[1]
+    page.server.session.show(graph=made.directed(made.ends))
+    assert page.wait()["flow"]
+    page.post("/api/largest", dict(only=True))
+    assert any("not in the largest part" in t for t in page.wait()["notes"])

@@ -92,9 +92,10 @@ The part in square brackets chooses extras. Leave it out if you don't need any.
 | Extra | Adds | You need it for |
 |---|---|---|
 | `segment` | PyTorch, a large download | Finding vessels in raw images |
+| `ai` | The Anthropic package | The [Ask AI](browser.md#ask-ai) button. It also needs your own paid key |
 | `all` | NetworkX and pandas | `to_networkx()`, `to_pandas()` and `.graphml` files |
 
-For both, write `vascgraph[segment,all]`. The readers for all file types come with the normal install.
+To combine them, write `vascgraph[segment,all]`. The readers for all file types come with the normal install.
 
 If you were given a ready-made file that ends in `.whl`, install that instead. It needs no compiler:
 `pip install "<file>.whl[segment]"`.

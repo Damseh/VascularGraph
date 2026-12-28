@@ -208,6 +208,9 @@ def drawing(graph: VesselGraph, v: dict, scale: float, smooth: float = 1.0) -> d
     out["vessels"] = (
         np.stack([v[k] for k in ("length", "radius", "volume", "tortuosity")], 1).astype("<f4").tobytes()
     )
+    ends = np.full(graph.n_nodes, 0, "<u4")
+    ends[graph.edges] = v["link"][:, None]
+    out["end_nodes"] = np.stack([graph.ends, ends[graph.ends]], 1).astype("<u4").tobytes()
     out["parts"] = part.astype("<u4").tobytes()
     out["info"] = dict(blocks=blocks, tiles=at[one].tolist(), widest=wide.tolist(), tile_side=length)
     out["shape"], out["tiles"], out["cells"] = shape, at[one].tolist(), side

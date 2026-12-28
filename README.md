@@ -78,6 +78,12 @@ The mask helps a lot, but many thin vessels are still missed.
 
 The moving dots above are the real contraction steps on a piece of the two-photon example. [More about the method](docs/method.md).
 
+## Ready for blood flow simulation
+
+Set where blood enters (sources) and leaves (sinks), and VascGraph gives every vessel a direction and a branching level. It suggests the likely places, and you check and change them in the 3D view. [Blood flow direction](docs/flow.md)
+
+<p><img src="docs/images/app-flow.jpg" width="100%" alt="The browser interface with a directed graph: colours show the branching level, white marks sources and yellow marks sinks"></p>
+
 ## Start
 
 **With Docker**, which sets up everything and opens in your browser:
