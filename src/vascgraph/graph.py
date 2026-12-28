@@ -263,7 +263,7 @@ class VesselGraph:
             info,
         )
 
-    def directed(self, sources=None, sinks=None, *, levels_from=None) -> DirectedGraph:
+    def directed(self, sources=None, sinks=None, *, levels_from=None, notes=None) -> DirectedGraph:
         """A new graph in which every edge points the way the blood flows, with branching levels.
 
         Returns a :class:`~vascgraph.DirectedGraph` with the same nodes. This graph stays as it is.
@@ -283,6 +283,9 @@ class VesselGraph:
         levels_from
             ``"sources"``, or ``"sinks"`` to count the branching levels from the trunk of a vein. Default: the sources,
             when there are any.
+        notes
+            Why these places were chosen, to save with the graph: a list of dicts with ``node``, ``reason`` and
+            ``confidence`` ("high", "medium", "low" or None). Default: those in ``info["openings"]``.
         """
         from .flow import direct
 
@@ -291,6 +294,7 @@ class VesselGraph:
             self.sources if sources is None else sources,
             self.sinks if sinks is None else sinks,
             levels_from,
+            notes,
         )
 
     def smooth(self, amount: float = 1.0) -> VesselGraph:

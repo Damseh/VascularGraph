@@ -6,7 +6,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from vascgraph.web import assistant
+import vascgraph
+from vascgraph import assistant
+from vascgraph.__main__ import main
 from vascgraph.web.server import Server
 
 pytest.importorskip("anthropic")
@@ -122,3 +124,23 @@ def test_from_the_page(service, graph):
     finally:
         server.server_close()
         s.close()
+
+
+def test_from_python_and_the_command_line(service, graph, tmp_path, capsys, monkeypatch):
+    ends = graph.ends.tolist()
+    mark = dict(node=ends[0], role="source", confidence="low", reason="It is wide.")
+    turns = [call("propose", openings=[mark], rest="sink", summary="A guess."), ("end_turn", [])]
+    service.turns = turns * 2
+    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
+        vascgraph.ask_ai(graph)
+    found = vascgraph.ask_ai(graph, "arteries", key="k")
+    assert found.sources == ends[:1] and found.sinks == ends[1:] and found.summary == "A guess."
+
+    service.got.clear()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    f, out = str(graph.save(tmp_path / "g.npz")[0]), str(tmp_path / "d.npz")
+    assert main(["flow", f, out, "--ask-ai", "--about", "a mouse"]) == 0
+    flow = vascgraph.load(out)
+    assert flow.sources == ends[:1] and flow.sinks == ends[1:]
+    assert flow.info["openings"][0] == mark and "A guess." in capsys.readouterr().out
+    assert "a mouse" in json.dumps(service.got[0]) and "g.npz" not in json.dumps(service.got[0])

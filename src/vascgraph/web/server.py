@@ -20,9 +20,9 @@ from pathlib import Path, PurePosixPath
 
 import numpy as np
 
-from .. import MODELS, __version__, supported_formats, synthetic_vessels
+from .. import MODELS, __version__, assistant, supported_formats, synthetic_vessels
 from ..readers.base import Volume
-from . import assistant, share
+from . import share
 from .session import Busy, Session, uploaded
 
 _STATIC = Path(__file__).parent / "static"

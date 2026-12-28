@@ -1,14 +1,17 @@
-"""The commands vascgraph check, samples, demo, batch and compare."""
+"""The commands vascgraph check, samples, demo, batch, compare and flow."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 import warnings
+from dataclasses import asdict
 
+from .assistant import ask_ai
 from .check import check
 from .compare import compare
 from .graph import load
+from .openings import VESSELS, _end_radii, suggest_openings
 from .pipeline import FILES, process, process_folder
 from .samples import SAMPLES, sample, sample_mask
 from .segmentation import MODELS
@@ -203,4 +206,172 @@ def _compare(argv) -> int:
     return _guard(work)
 
 
-COMMANDS = {"check": _check, "samples": _samples, "demo": _demo, "batch": _batch, "compare": _compare}
+def _nodes(text):
+    out = [t.strip() for t in text.split(",") if t.strip()]
+    if not out or not all(t.isdecimal() or (t[:4] == "tree" and t[4:].isdecimal()) for t in out):
+        raise argparse.ArgumentTypeError("expected node numbers such as 12,57, or a tree such as tree1")
+    return out
+
+
+def _flow(argv):
+    p = argparse.ArgumentParser(
+        prog="vascgraph flow",
+        description="Set where blood enters (sources) and leaves (sinks) a graph, and save the directed graph. The "
+        "output can be the input of the next run: its sources and sinks stay until you change them.",
+        epilog="They are applied in this order: --remove, --suggest or --ask-ai, --source and --sink, --others. "
+        "NODES are node numbers such as 12,57, or tree1 for all ends of that tree of wide vessels.",
+    )
+    p.add_argument("graph", help="a graph that vascgraph made: .npz, .json or .csv")
+    p.add_argument("output", nargs="?", help="directed graph: .npz, .json, .csv, .graphml, .vtp or .swc. "
+                   "Without it, the sources and sinks are only listed")  # fmt: skip
+    p.add_argument("--ends", action="store_true", help="list all vessel ends, the widest first, and stop")
+    p.add_argument("--vessels", choices=VESSELS, default="both", help="what the scan shows (default both)")
+    how = p.add_mutually_exclusive_group()
+    how.add_argument(
+        "--suggest", action="store_true", help="suggest sources and sinks from the vessel widths"
+    )
+    how.add_argument("--ask-ai", action="store_true",
+                     help="ask an AI model; sends measurements of the graph to Anthropic, and needs your own paid "
+                     "key in ANTHROPIC_API_KEY")  # fmt: skip
+    p.add_argument("--about", default="", metavar="TEXT", help="what the AI should know about the scan")
+    p.add_argument(
+        "--source", type=_nodes, action="extend", default=[], metavar="NODES", help="blood enters here"
+    )
+    p.add_argument(
+        "--sink", type=_nodes, action="extend", default=[], metavar="NODES", help="blood leaves here"
+    )
+    p.add_argument("--remove", type=lambda t: t if t == "all" else _nodes(t), metavar="NODES",
+                   help="these are no source or sink; all removes every one")  # fmt: skip
+    p.add_argument("--others", choices=("source", "sink"), help="the role of all other vessel ends")
+    p.add_argument("--levels-from", choices=("sources", "sinks"), help="where the branching levels start")
+    p.add_argument(
+        "--largest-part",
+        action="store_true",
+        help="keep only the largest connected part; the node numbers are then those of that part",
+    )
+    p.add_argument("--all", action="store_true", help="print every line of a long list")
+    p.add_argument("--quiet", action="store_true", help="print nothing but errors")
+    a = p.parse_args(argv)
+    if a.output and not a.output.lower().endswith((".csv", ".npz", ".json", ".graphml", ".vtp", ".swc")):
+        p.error("the output must end in .csv, .npz, .json, .graphml, .vtp or .swc")
+    if a.about and not a.ask_ai:
+        p.error("--about needs --ask-ai")
+    if a.ends and a.output:
+        p.error("--ends only lists, so it takes no output")
+
+    def work():
+        graph = load(a.graph)
+        if a.largest_part:
+            graph = graph.largest_part()
+        ends, width = _end_radii(graph)
+        radius = dict(zip(ends.tolist(), width.tolist()))
+        wide = suggest_openings(graph, "both")
+        tree = {o.node: o.tree for o in wide}
+
+        def pick(names):
+            out = []
+            for t in names or []:
+                if t.isdecimal():
+                    if int(t) >= graph.n_nodes:
+                        raise ValueError(f"there is no node {t}")
+                    out.append(int(t))
+                else:
+                    own = [n for n, k in tree.items() if k == int(t[4:])]
+                    if not own:
+                        raise ValueError(f"there is no {t}; see --ends")
+                    out += own
+            return out
+
+        def table(rows):
+            unit = {"voxel": "voxels"}.get(graph.unit, graph.unit)
+            print(f"{'node':>8}  {'role':9}  {'radius':>8}  {'x, y, z in ' + unit:28}  {'tree':>4}  why")
+            shown = rows if a.all else rows[:25]
+            for n, role, why in shown:
+                r = radius.get(n, graph.radii[n])
+                at = ", ".join(f"{v:.1f}" for v in graph.positions[n])
+                print(f"{n:8d}  {role:9}  {r:8.3g}  {at:28}  {tree.get(n, ''):>4}  {why}")
+            if len(rows) > len(shown):
+                print(f"and {len(rows) - len(shown)} more; --all prints them")
+
+        was = {o["node"]: o for o in graph.info.get("openings", [])}
+        marks = {}
+        for role, nodes in (("source", graph.sources), ("sink", graph.sinks)):
+            for n in nodes:
+                marks[n] = {"reason": "", "confidence": None, **was.get(n, {}), "node": n, "role": role}
+        if a.ends:
+            role = lambda n: marks[n]["role"] if n in marks else ""
+            table([(n, role(n), "") for n in sorted(radius, key=lambda n: (-radius[n], n))])
+            return 0
+
+        gone = set(marks) if a.remove == "all" else set(pick(a.remove))
+        for n in gone:
+            marks.pop(n, None)
+        if a.remove == "all":
+            gone = set()
+        found, summary, start = [], "", None
+        if a.suggest:
+            found = [asdict(o) for o in suggest_openings(graph, a.vessels)]
+        if a.ask_ai:
+            step = lambda n: a.quiet or print(f"asking the AI, step {n}", file=sys.stderr)
+            answer = ask_ai(graph, a.vessels, a.about, progress=step)
+            found, summary = answer.notes, answer.summary
+        for o in found:
+            if o["node"] not in gone:
+                marks[o["node"]] = {k: o[k] for k in ("node", "role", "reason", "confidence")}
+        chosen = {}
+        for role, names in (("source", a.source), ("sink", a.sink)):
+            for n in pick(names):
+                if chosen.setdefault(n, role) != role:
+                    raise ValueError(f"node {n} cannot be a source and a sink")
+                marks[n] = dict(node=n, role=role, reason="set by hand", confidence=None)
+        if a.others:
+            for n in ends.tolist():
+                if n not in gone and not marks.get(n, {}).get("role"):
+                    marks[n] = dict(node=n, role=a.others, reason="set with all other ends", confidence=None)
+
+        of = lambda role: [n for n, o in marks.items() if o["role"] == role]
+        sources, sinks, open_ = of("source"), of("sink"), of(None)
+        if not a.quiet:
+            if summary:
+                print(f"The AI says: {summary}\n")
+            rows = []
+            for group, word in ((sources, "source"), (sinks, "sink"), (open_, "undecided")):
+                for n in sorted(group, key=lambda n: (-radius.get(n, graph.radii[n]), n)):
+                    o = marks[n]
+                    sure = f" ({o['confidence']} confidence)" if o["confidence"] and o["role"] else ""
+                    rows.append((n, word, o["reason"] + sure))
+            if rows:
+                table(rows)
+            print(
+                f"{len(sources)} sources, {len(sinks)} sinks" + (f", {len(open_)} undecided" if open_ else "")
+            )
+            if open_:
+                print(
+                    "The shape does not tell arteries from veins. Give the undecided ends a role with --source and --sink."
+                )
+        if not a.output:
+            if not a.quiet:
+                print("Nothing was saved. Name an output file to make the directed graph.")
+            return 0
+        if not sources and not sinks:
+            raise ValueError("there is no source or sink yet: use --suggest, --ask-ai, --source or --sink")
+        start = a.levels_from or graph.info.get("levels_from")
+        if not a.levels_from and not (sources if start == "sources" else sinks):
+            start = None
+        flow = graph.directed(sources, sinks, levels_from=start, notes=list(marks.values()))
+        files = flow.save(a.output)
+        if not a.quiet:
+            print(f"{flow}\nwrote {', '.join(map(str, files))}")
+        return 0
+
+    return _guard(work)
+
+
+COMMANDS = {
+    "flow": _flow,
+    "check": _check,
+    "samples": _samples,
+    "demo": _demo,
+    "batch": _batch,
+    "compare": _compare,
+}

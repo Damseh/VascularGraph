@@ -18,15 +18,15 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import extraction
+from .. import assistant, extraction
 from .. import io as files
-from ..flow import DirectedGraph, check_marks
+from ..flow import DirectedGraph, check_marks, check_notes
 from ..graph import VesselGraph, load
 from ..masking import cut, read_mask
 from ..openings import VESSELS, suggest_openings
 from ..readers.base import ChoiceNeeded, Volume, check_spacing, unit_name
-from . import assistant, measure
 from . import flow as flows
+from . import measure
 from .pyramid import Pyramid, look
 
 _HEADERS = (".hdr", ".nhdr", ".mhd", ".oif")  # files that name a second file with the voxels
@@ -503,17 +503,12 @@ class Session:
         sources, sinks = check_marks(graph, sources, sinks)
         if levels_from not in (None, "sources", "sinks"):
             raise ValueError("levels_from must be sources or sinks")
-        role = {**dict.fromkeys(sources, "source"), **dict.fromkeys(sinks, "sink")}
-        openings = [
-            dict(node=int(o["node"]), role=role[o["node"]], reason=str(o.get("reason") or "")[:500],
-                 confidence=o["confidence"] if o.get("confidence") in ("high", "medium", "low") else None)
-            for o in notes if o["node"] in role
-        ]  # fmt: skip
+        openings = check_notes(notes, sources, sinks)
 
         def work():
             info = {k: v for k, v in graph.info.items() if k not in _MARKS}
             marks = (
-                dict(sources=sources, sinks=sinks, levels_from=levels_from, openings=openings) if role else {}
+                dict(sources=sources, sinks=sinks, levels_from=levels_from, openings=openings) if sources or sinks else {}
             )
             shown = VesselGraph(graph.positions, graph.radii, graph.edges, graph.unit, {**info, **marks})
             flow = self._direct(shown, vessels)

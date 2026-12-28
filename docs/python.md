@@ -16,7 +16,7 @@ parts work together.
 - **Find the vessels:** [`segment`](#segment), [`MODELS`](#models), [`download_weights`](#download_weights), [`read_mask`](#read_mask), [`apply_mask`](#apply_mask)
 - **Make the graph:** [`extract`](#extract), [`Settings`](#settings)
 - **The graph:** [`VesselGraph`](#vesselgraph), [`load`](#load), [`compare`](#compare), [`diadem`](#diadem)
-- **Blood flow:** [`suggest_openings`](#suggest_openings), [`Opening`](#opening), [`DirectedGraph`](#directedgraph)
+- **Blood flow:** [`suggest_openings`](#suggest_openings), [`Opening`](#opening), [`ask_ai`](#ask_ai), [`Proposal`](#proposal), [`DirectedGraph`](#directedgraph)
 - **Surfaces:** [`SurfaceMesh`](#surfacemesh)
 - **The browser interface:** [`view`](#view)
 - **Try it out:** [`check`](#check), [`sample`](#sample), [`sample_mask`](#sample_mask), [`SAMPLES`](#samples), [`synthetic_vessels`](#synthetic_vessels)
@@ -373,7 +373,7 @@ the radius found there. A vessel must hold a whole number of steps, so its step 
 ### VesselGraph.directed
 
 ```python
-directed(sources=None, sinks=None, *, levels_from=None)
+directed(sources=None, sinks=None, *, levels_from=None, notes=None)
 ```
 
 A new graph in which every edge points the way the blood flows, with branching levels.
@@ -391,6 +391,7 @@ angiogram. With sinks alone, blood runs to the nearest one, for veins, and the l
 | `sources` | Numbers of the nodes where blood enters. Default: those in `info["sources"]`. |
 | `sinks` | Numbers of the nodes where blood leaves. Default: those in `info["sinks"]`. |
 | `levels_from` | `"sources"`, or `"sinks"` to count the branching levels from the trunk of a vein. Default: the sources, when there are any. |
+| `notes` | Why these places were chosen, to save with the graph: a list of dicts with `node`, `reason` and `confidence` ("high", "medium", "low" or None). Default: those in `info["openings"]`. |
 
 ### VesselGraph.smooth
 
@@ -587,6 +588,38 @@ Opening(node, role, confidence, reason, radius, position, at_border, tree)
 
 A vessel end where blood may enter or leave, as `suggest_openings` gives it.
 
+## ask_ai
+
+```python
+ask_ai(graph, vessels='both', about='', key=None, progress=None)
+```
+
+Ask an AI model for the likely sources and sinks. Check its proposal before you use it.
+
+This sends positions, radii and lengths of vessels, and what you write in `about`, to Anthropic. It does not send
+the image or the name of the file. It needs your own API key, and each request is paid from your account. It also
+needs one more package: `pip install "anthropic>=2.2"`.
+
+>>> found = vascgraph.ask_ai(graph, "both", "mouse cortex, z = 0 is the brain surface")
+>>> print(found.summary)
+>>> flow = graph.directed(found.sources, found.sinks, notes=found.notes)
+
+| Parameter | Meaning |
+|---|---|
+| `graph` | The vessel graph. |
+| `vessels` | What the scan shows: `"arteries"`, `"veins"` or `"both"`. |
+| `about` | What you know about the scan: organ, species, method, and which way x, y and z point. |
+| `key` | The API key. Default: the one in the environment variable `ANTHROPIC_API_KEY`. |
+| `progress` | Called with the number of each step. |
+
+## Proposal
+
+```python
+Proposal(sources, sinks, notes, summary, tokens)
+```
+
+Sources and sinks that an AI model proposes, as `ask_ai` gives them.
+
 ## DirectedGraph
 
 ```python
@@ -619,7 +652,7 @@ downstream node. For each edge there is also:
 `pressure` holds a number for each node, 1 at the sources and 0 at the sinks, or None without sinks.
 Flow and pressure come from a simple model that sets the directions. They do not replace a simulation.
 
-`info["openings"]` holds why each source and sink was chosen, when that was noted in the browser interface: a
+`info["openings"]` holds why each source and sink was chosen, when that was noted: a
 list of dicts with `node`, `role`, `reason` and `confidence`. All of this is kept by `save`.
 
 | Property | Meaning |

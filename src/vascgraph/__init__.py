@@ -10,6 +10,7 @@ A raw image needs one more step first: ``vascgraph.extract(vascgraph.segment("ra
 
 from importlib.metadata import PackageNotFoundError, version
 
+from .assistant import Proposal, ask_ai
 from .check import check
 from .compare import compare
 from .diadem import diadem
@@ -37,12 +38,14 @@ __all__ = [
     "ChoiceNeeded",
     "DirectedGraph",
     "Opening",
+    "Proposal",
     "Result",
     "Settings",
     "SurfaceMesh",
     "VesselGraph",
     "Volume",
     "apply_mask",
+    "ask_ai",
     "check",
     "compare",
     "diadem",

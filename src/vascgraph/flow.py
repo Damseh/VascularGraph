@@ -32,7 +32,7 @@ class DirectedGraph(VesselGraph):
     ``pressure`` holds a number for each node, 1 at the sources and 0 at the sinks, or None without sinks.
     Flow and pressure come from a simple model that sets the directions. They do not replace a simulation.
 
-    ``info["openings"]`` holds why each source and sink was chosen, when that was noted in the browser interface: a
+    ``info["openings"]`` holds why each source and sink was chosen, when that was noted: a
     list of dicts with ``node``, ``role``, ``reason`` and ``confidence``. All of this is kept by :meth:`save`.
     """
 
@@ -159,7 +159,7 @@ def directed_paths(graph: DirectedGraph):
     return path[np.where(back[owner], (first + last)[owner] - k, k)], start, head
 
 
-def direct(graph: VesselGraph, sources, sinks, levels_from=None) -> DirectedGraph:
+def direct(graph: VesselGraph, sources, sinks, levels_from=None, notes=None) -> DirectedGraph:
     sources, sinks = check_marks(graph, sources, sinks)
     if not sources and not sinks:
         raise ValueError("give at least one source, the node where blood enters")
@@ -170,7 +170,9 @@ def direct(graph: VesselGraph, sources, sinks, levels_from=None) -> DirectedGrap
     if not given[levels_from]:
         raise ValueError(f"levels cannot count from the {levels_from}, because there are none")
     info = {**graph.info, **given, "levels_from": levels_from}
-    if "openings" in info:  # the notes on sources and sinks that are still the same
+    if notes is not None:
+        info["openings"] = check_notes(notes, sources, sinks)
+    elif "openings" in info:  # the notes on sources and sinks that are still the same
         info["openings"] = [o for o in info["openings"] if o["node"] in given.get(o["role"] + "s", [])]
     if not graph.n_edges:
         return DirectedGraph(graph.positions, graph.radii, graph.edges, graph.unit, info)
@@ -204,6 +206,16 @@ def check_marks(graph, sources, sinks):
     if both:
         raise ValueError(f"node {both[0]} cannot be a source and a sink")
     return out
+
+
+def check_notes(notes, sources, sinks):
+    """The notes on these sources and sinks, each with the role that its node has."""
+    role = {**dict.fromkeys(sources, "source"), **dict.fromkeys(sinks, "sink")}
+    return [
+        dict(node=int(o["node"]), role=role[o["node"]], reason=str(o.get("reason") or "")[:500],
+             confidence=o["confidence"] if o.get("confidence") in ("high", "medium", "low") else None)
+        for o in notes if o["node"] in role
+    ]  # fmt: skip
 
 
 def _moved(info, inside, number):

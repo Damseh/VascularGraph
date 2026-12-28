@@ -1,19 +1,20 @@
-"""Asks an AI model for the likely sources and sinks. It runs only when the user presses the button for it.
+"""Asks an AI model for the likely sources and sinks. It runs only when the user asks for it.
 
 The model is sent measurements of the graph and what the user wrote about the scan. It is not sent the image, the name
-of the file or anything else. Its answer is a proposal, which the user checks on the page.
+of the file or anything else. Its answer is a proposal, which the user checks.
 """
 
 from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass, field
 from typing import Literal, TypedDict
 
 import numpy as np
 
-from ..flow import marked_paths
-from ..openings import _at_border, _end_radii, suggest_openings
+from .flow import marked_paths
+from .openings import VESSELS, _at_border, _end_radii, suggest_openings
 
 MODEL = "claude-opus-5-6"
 _PAGE = 100  # vessel ends in one answer
@@ -50,6 +51,57 @@ class Mark(TypedDict):
     role: Literal["source", "sink"]
     confidence: Literal["high", "medium", "low"]
     reason: str
+
+
+@dataclass(frozen=True)
+class Proposal:
+    """Sources and sinks that an AI model proposes, as :func:`ask_ai` gives them."""
+
+    sources: list[int]  #: nodes where blood enters
+    sinks: list[int]  #: nodes where blood leaves
+    notes: list[dict] = field(repr=False)  #: ``node``, ``role``, ``reason`` and ``confidence`` of each
+    summary: str  #: what the model says about its proposal, and how sure it is
+    tokens: int  #: how much text the request took, which sets its price
+
+
+def ask_ai(graph, vessels: str = "both", about: str = "", key: str | None = None, progress=None) -> Proposal:
+    """Ask an AI model for the likely sources and sinks. Check its proposal before you use it.
+
+    This sends positions, radii and lengths of vessels, and what you write in ``about``, to Anthropic. It does not send
+    the image or the name of the file. It needs your own API key, and each request is paid from your account. It also
+    needs one more package: ``pip install "anthropic>=2.2"``.
+
+    >>> found = vascgraph.ask_ai(graph, "both", "mouse cortex, z = 0 is the brain surface")
+    >>> print(found.summary)
+    >>> flow = graph.directed(found.sources, found.sinks, notes=found.notes)
+
+    Parameters
+    ----------
+    graph
+        The vessel graph.
+    vessels
+        What the scan shows: ``"arteries"``, ``"veins"`` or ``"both"``.
+    about
+        What you know about the scan: organ, species, method, and which way x, y and z point.
+    key
+        The API key. Default: the one in the environment variable ``ANTHROPIC_API_KEY``.
+    progress
+        Called with the number of each step.
+    """
+    if vessels not in VESSELS:
+        raise ValueError(f"vessels must be one of {', '.join(VESSELS)}; got {vessels!r}")
+    if not key and not key_is_set():
+        raise ValueError("this needs your key for the AI service: set ANTHROPIC_API_KEY")
+    found = ask(graph, vessels, about, key, progress or (lambda turn: None))
+    notes = {o["node"]: o for o in found["openings"]}
+    if found["rest"] != "neither":
+        for n in graph.ends.tolist():
+            notes.setdefault(
+                n,
+                dict(node=n, role=found["rest"], reason="set with all other ends by the AI", confidence=None),
+            )
+    of = lambda role: [n for n, o in notes.items() if o["role"] == role]
+    return Proposal(of("source"), of("sink"), list(notes.values()), found["summary"], found["tokens"])
 
 
 def available() -> bool:
