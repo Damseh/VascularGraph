@@ -6,7 +6,7 @@
 #include <nanobind/stl/optional.h>
 #include "graph.hpp"
 #include "blocks.hpp"
-#include "surface.hpp"
+#include "remesh.hpp"
 namespace nb = nanobind;
 
 template <class T>
@@ -135,31 +135,85 @@ static Surface* makeSurface(Rows positions, Column radii, nb::ndarray<const int3
   for (size_t k = 0; k < radii.size(); k++)
     if (!(radii.data()[k] >= 0 && radii.data()[k] < 1e6)) fail("a radius is not a usable number");
   nb::gil_scoped_release free;
-  return new Surface(makeStrands(positions.data(), radii.data(), n, edges.data(), (L)edges.shape(0), vessel.data(), (float)amount), (float)fillet);
+  return new Surface(makeStrands(positions.data(), radii.data(), n, edges.data(), (L)edges.shape(0), vessel.data(), (float)amount),
+                     (float)fillet);
 }
 
 template <class T>
 static vector<float> flat(const T& v) {
   vector<float> out(3 * v.size());
-  memcpy(out.data(), v.data(), out.size() * sizeof(float));
+  if (out.size()) memcpy(out.data(), v.data(), out.size() * sizeof(float));
   return out;
 }
 
+typedef nb::ndarray<const float, nb::ndim<2>, nb::c_contig, nb::device::cpu> Places;
+typedef nb::ndarray<const int32_t, nb::ndim<2>, nb::c_contig, nb::device::cpu> Corners;
+
+static nb::dict describe(Mesh&& m) {
+  nb::dict o;
+  const size_t n = m.radius.size(), t = m.tri.size();
+  vector<int32_t> tri(3 * t);
+  if (t) memcpy(tri.data(), m.tri.data(), tri.size() * sizeof(int32_t));
+  o["points"] = toArray(flat(m.p), n, 3);
+  o["normals"] = toArray(std::move(m.normal), n, 4);
+  o["radii"] = toArray(std::move(m.radius), n, 0);
+  o["vessel"] = toArray(std::move(m.vessel), n, 0);
+  o["border"] = toArray(std::move(m.border), n, 0);
+  o["triangles"] = toArray(std::move(tri), t, 3);
+  return o;
+}
+
+// The surface in a box. Points on its open border are the same for every detail.
 static nb::dict surfaceMesh(const Surface& s, array<int, 3> lo, array<int, 3> hi, double detail) {
   Mesh m;
   {
     nb::gil_scoped_release free;
-    m = s.mesh(lo, hi, (float)detail);
+    vector<int32_t> from;
+    Surface::Grid(s).cut(lo, hi, m.p, m.tri);
+    makeEven(s, m.p, m.tri, from, (float)detail, 4);
+    m.border.resize(from.size());
+    for (size_t k = 0; k < from.size(); k++) m.border[k] = from[k] >= 0;
+    describePoints(s, m);
   }
-  nb::dict o;
-  const size_t n = m.radius.size(), t = m.tri.size() / 3;
-  o["points"] = toArray(std::move(m.p), n, 3);
-  o["normals"] = toArray(std::move(m.normal), n, 4);
-  o["radii"] = toArray(std::move(m.radius), n, 0);
-  o["vessel"] = toArray(std::move(m.vessel), n, 0);
-  o["cell"] = toArray(std::move(m.cell), n, 0);
-  o["triangles"] = toArray(std::move(m.tri), t, 3);
-  return o;
+  return describe(std::move(m));
+}
+
+static void readMesh(Places points, Corners triangles, vector<F3>& p, vector<array<int32_t, 3>>& tri) {
+  if (points.shape(1) != 3 || triangles.shape(1) != 3) fail("points and triangles must have three columns");
+  p.resize(points.shape(0)), tri.resize(triangles.shape(0));
+  for (size_t k = 0; k < triangles.size(); k++)
+    if (triangles.data()[k] < 0 || triangles.data()[k] >= (int64_t)p.size()) fail("a triangle names a point that does not exist");
+  if (p.size()) memcpy(p.data(), points.data(), p.size() * sizeof(F3));
+  if (tri.size()) memcpy(tri.data(), triangles.data(), tri.size() * 3 * sizeof(int32_t));
+}
+
+// Even triangles in a piece of the surface: points, triangles, and for points on the open border their old number.
+static nb::tuple surfaceImprove(const Surface& s, Places points, Corners triangles, double detail, int rounds) {
+  vector<F3> q;
+  vector<array<int32_t, 3>> made;
+  vector<int32_t> from;
+  {
+    nb::gil_scoped_release free;
+    readMesh(points, triangles, q, made);
+    makeEven(s, q, made, from, (float)detail, rounds);
+  }
+  const size_t n = q.size(), t = made.size();
+  vector<int32_t> corners(3 * t);
+  if (t) memcpy(corners.data(), made.data(), corners.size() * sizeof(int32_t));
+  return nb::make_tuple(toArray(flat(q), n, 3), toArray(std::move(corners), t, 3), toArray(std::move(from), n, 0));
+}
+
+// Normals, radii and vessels for a mesh of the surface, after a last correction of the points for the volume.
+static nb::dict surfaceFinish(const Surface& s, Places points, Corners triangles, bool correct) {
+  Mesh m;
+  {
+    nb::gil_scoped_release free;
+    readMesh(points, triangles, m.p, m.tri);
+    if (correct) keepVolume(s, m.p, m.tri);
+    describePoints(s, m);
+    m.border.assign(m.p.size(), 0);
+  }
+  return describe(std::move(m));
 }
 
 static nb::dict surfaceLines(const Surface& s) {
@@ -180,20 +234,41 @@ NB_MODULE(_core, m) {
                   nb::arg("vessel"), nb::arg("amount"), nb::arg("fillet"))
       .def("lines", &surfaceLines)
       .def("mesh", &surfaceMesh, nb::arg("low"), nb::arg("high"), nb::arg("detail"))
-      .def("tiles", [](const Surface& s, int side) {
-        if (side < 1) fail("side must be at least 1");
-        auto t = s.tiles(side);
-        const size_t n = t.second.size();
-        return nb::make_tuple(toArray(std::move(t.first), n, 3), toArray(std::move(t.second), n, 0));
-      })
+      .def("improve", &surfaceImprove, nb::arg("points"), nb::arg("triangles"), nb::arg("detail"), nb::arg("rounds"))
+      .def(
+          "finish", [](const Surface& s, Places p, Corners t) { return surfaceFinish(s, p, t, true); }, nb::arg("points"),
+          nb::arg("triangles"))
+      .def(
+          "describe", [](const Surface& s, Places p, Corners t) { return surfaceFinish(s, p, t, false); }, nb::arg("points"),
+          nb::arg("triangles"))
+      .def("tiles",
+           [](const Surface& s, int side) {
+             if (side < 1) fail("side must be at least 1");
+             auto t = s.tiles(side);
+             const size_t n = t.second.size();
+             return nb::make_tuple(toArray(std::move(t.first), n, 3), toArray(std::move(t.second), n, 0));
+           })
       .def("distance", [](const Surface& s, Rows x) {
         if (x.shape(1) != 3) fail("points must have three columns");
         vector<float> d(x.shape(0));
 #pragma omp parallel for
-        for (L i = 0; i < (L)d.size(); i++) d[i] = s.distance({(float)x.data()[3 * i], (float)x.data()[3 * i + 1], (float)x.data()[3 * i + 2]});
+        for (L i = 0; i < (L)d.size(); i++)
+          d[i] = s.distance({(float)x.data()[3 * i], (float)x.data()[3 * i + 1], (float)x.data()[3 * i + 2]});
         const size_t n = d.size();
         return toArray(std::move(d), n, 0);
       });
+  m.def("crossings", [](Places points, Corners triangles) {
+    vector<int32_t> hit;
+    {
+      nb::gil_scoped_release free;
+      vector<F3> p;
+      vector<array<int32_t, 3>> tri;
+      readMesh(points, triangles, p, tri);
+      hit = Crossings(p, tri).find();
+    }
+    const size_t n = hit.size();
+    return toArray(std::move(hit), n, 0);
+  });
   m.def("vessel_paths", [](I n, nb::ndarray<const int32_t, nb::ndim<2>, nb::c_contig, nb::device::cpu> edges) {
     if (edges.shape(1) != 2) fail("edges must have two columns");
     for (size_t k = 0; k < edges.size(); k++)

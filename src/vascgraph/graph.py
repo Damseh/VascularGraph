@@ -260,8 +260,9 @@ class VesselGraph:
         """The vessel walls as one closed triangle mesh, for 3D programs, printing and simulation.
 
         Returns a :class:`~vascgraph.SurfaceMesh`. ``smooth`` is the amount for :meth:`smooth`, ``fillet`` rounds
-        the corners where vessels branch, as a share of the vessel radius, and a smaller ``detail`` gives more
-        triangles.
+        the corners where vessels branch, as a share of the vessel radius, and ``detail`` is the side of
+        the triangles as a share of the vessel radius: a smaller one gives more triangles, and above 1.1 nothing
+        changes. Vessels that pass close by without a branch point stay separate.
         """
         from .surface import build
 
