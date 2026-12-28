@@ -12,6 +12,7 @@ GROUPS = {
     "Read and write volumes": ["read_volume", "Volume", "save_volume", "supported_formats", "ChoiceNeeded"],
     "All steps in one call": ["process", "process_folder", "Result"],
     "Find the vessels": ["segment", "MODELS", "download_weights", "read_mask", "apply_mask"],
+    "Change them by hand": ["paint", "remove_piece", "edit"],
     "Make the graph": ["extract", "Settings"],
     "The graph": ["VesselGraph", "load", "compare", "diadem"],
     "Blood flow": ["suggest_openings", "Opening", "ask_ai", "Proposal", "DirectedGraph"],

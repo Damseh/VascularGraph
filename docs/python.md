@@ -14,6 +14,7 @@ parts work together.
 - **Read and write volumes:** [`read_volume`](#read_volume), [`Volume`](#volume), [`save_volume`](#save_volume), [`supported_formats`](#supported_formats), [`ChoiceNeeded`](#choiceneeded)
 - **All steps in one call:** [`process`](#process), [`process_folder`](#process_folder), [`Result`](#result)
 - **Find the vessels:** [`segment`](#segment), [`MODELS`](#models), [`download_weights`](#download_weights), [`read_mask`](#read_mask), [`apply_mask`](#apply_mask)
+- **Change them by hand:** [`paint`](#paint), [`remove_piece`](#remove_piece), [`edit`](#edit)
 - **Make the graph:** [`extract`](#extract), [`Settings`](#settings)
 - **The graph:** [`VesselGraph`](#vesselgraph), [`load`](#load), [`compare`](#compare), [`diadem`](#diadem)
 - **Blood flow:** [`suggest_openings`](#suggest_openings), [`Opening`](#opening), [`ask_ai`](#ask_ai), [`Proposal`](#proposal), [`DirectedGraph`](#directedgraph)
@@ -239,6 +240,43 @@ A copy of a volume in which everything outside a mask has the lowest value, for 
 To find vessels, give the mask to `segment` instead: the border that is cut here can look like a vessel.
 `mask` and `grow` are described at `read_mask`.
 
+## paint
+
+```python
+paint(vessels, points, radius, *, erase=False, flat=None)
+```
+
+Add voxels to a vessel map with a round brush, or take them away. Returns a new map of 0 and 1.
+
+| Parameter | Meaning |
+|---|---|
+| `vessels` | A path, a `Volume` or an array. Voxels above 0 are vessel. |
+| `points` | One place x, y, z, or several that the brush passes in a straight line from one to the next. They count from the centre of the first voxel, in the unit of the voxel size, like `graph.positions`. |
+| `radius` | Of the brush, in the same unit. The voxels nearest to the line are always changed. |
+| `erase` | Take the voxels away. |
+| `flat` | `"x"`, `"y"` or `"z"` changes only the slice across this axis that is nearest to each point. |
+
+## remove_piece
+
+```python
+remove_piece(vessels, point)
+```
+
+A copy of a vessel map without the connected piece at `point`, a place x, y, z as in `paint`.
+
+## edit
+
+```python
+edit(target, edits)
+```
+
+Make saved changes again, on a vessel map or on a graph. The original stays as it is.
+
+| Parameter | Meaning |
+|---|---|
+| `target` | A `VesselGraph`, or a vessel map as a path, a `Volume` or an array. |
+| `edits` | A list of changes, or a `.json` file or dict that holds one as `"map"` or `"graph"`. The browser interface saves such a file, and `graph.info["edits"]` holds the changes that were made to a graph. |
+
 ## extract
 
 ```python
@@ -392,6 +430,39 @@ angiogram. With sinks alone, blood runs to the nearest one, for veins, and the l
 | `sinks` | Numbers of the nodes where blood leaves. Default: those in `info["sinks"]`. |
 | `levels_from` | `"sources"`, or `"sinks"` to count the branching levels from the trunk of a vein. Default: the sources, when there are any. |
 | `notes` | Why these places were chosen, to save with the graph: a list of dicts with `node`, `reason` and `confidence` ("high", "medium", "low" or None). Default: those in `info["openings"]`. |
+
+### VesselGraph.add_vessel
+
+```python
+add_vessel(points, radius=None, *, follow=None, dark=False)
+```
+
+A new graph with one more vessel. This graph stays as it is, and its nodes keep their numbers.
+
+A `DirectedGraph` gets its directions again. When a source or sink sits at the end of a vessel that is
+made longer, it moves to the new open end. `info["edits"]` lists the changes, for `edit`.
+
+| Parameter | Meaning |
+|---|---|
+| `points` | The way of the vessel, with at least two points. The first and the last can be the number of a node, which the vessel then joins. All others are places x, y, z, like `positions`. |
+| `radius` | The vessel radius, in `unit`. Default: measured in `follow` when that is a vessel map. Otherwise taken from the vessels whose ends it joins. |
+| `follow` | A raw image or vessel map with the same origin as the graph, as a path or a `Volume`. The vessel then follows the brightest way between the points, or the middle of the mapped vessel. Without it, the way is straight from point to point. |
+| `dark` | Vessels in `follow` are darker than their surroundings. |
+
+### VesselGraph.remove_vessels
+
+```python
+remove_vessels(places)
+```
+
+A new graph without some vessels. This graph stays as it is.
+
+A vessel runs from one branch point or end to the next, and all of it is removed. The nodes that remain get new numbers,
+without gaps. A `DirectedGraph` gets its directions again.
+
+| Parameter | Meaning |
+|---|---|
+| `places` | One vessel, or a list of several. A vessel is named by the number of a node inside it or at its open end, by a tuple of two linked nodes, or by a tuple x, y, z, a place that stands for the vessel nearest to it. |
 
 ### VesselGraph.smooth
 
@@ -748,6 +819,7 @@ It returns a window, with these:
 | Property | Meaning |
 |---|---|
 | `graph` | The graph made or opened in the browser, or None. |
+| `vessels` | A copy of the vessel map as a Volume, with the changes made in the browser, or None. It exists once the browser has found the vessels in a raw image, or once you started to change a map there. |
 
 ### Window.show
 

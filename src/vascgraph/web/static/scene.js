@@ -421,13 +421,13 @@ export class Scene {
 
   _load() {
     while (this.loading < 3 && this.missing.length) {
-      const asked = this.missing.splice(0, 24), { layer } = this;
+      const asked = this.missing.splice(0, 24), { layer, edition } = this;
       this.loading++;
       for (const b of asked) this.coming.add(b.join());
       this.fetchBricks(layer.id, asked).then(data => {
         if (this.layer !== layer) return;
         this.loading--;
-        asked.forEach((b, i) => { this.coming.delete(b.join()); this._put(b.join(), new Uint8Array(data, i * BRICK ** 3, BRICK ** 3)) });
+        asked.forEach((b, i) => { this.coming.delete(b.join()); if (edition === this.edition || b[0] === this.top) this._put(b.join(), new Uint8Array(data, i * BRICK ** 3, BRICK ** 3)) });
         if (this.want.length) this._index();
         this.touch(); this._load();
       }).catch(() => { if (this.layer === layer) { this.loading--; for (const b of asked) this.coming.delete(b.join()) } });
@@ -440,11 +440,31 @@ export class Scene {
     if (s === undefined) for (const [k, v] of this.slotOf) if (!this.used.has(k) && !k.startsWith(this.top + ',')) { this.slotOf.delete(k); s = v; break }
     if (s === undefined) return;
     this.slotOf.set(key, s);
+    this._write(s, data);
+  }
+  _write(s, data) {
     const { gl, renderer, slots } = this;
     renderer.state.activeTexture(gl.TEXTURE0);
     renderer.state.bindTexture(gl.TEXTURE_3D, renderer.properties.get(this.atlas).__webglTexture);
     for (const [name, value] of [['ALIGNMENT', 1], ['FLIP_Y_WEBGL', 0], ['PREMULTIPLY_ALPHA_WEBGL', 0], ['ROW_LENGTH', 0], ['IMAGE_HEIGHT', 0], ['SKIP_PIXELS', 0], ['SKIP_ROWS', 0], ['SKIP_IMAGES', 0]]) gl.pixelStorei(gl['UNPACK_' + name], value);
     gl.texSubImage3D(gl.TEXTURE_3D, 0, s % slots * BRICK, Math.floor(s / slots) % slots * BRICK, Math.floor(s / slots / slots) * BRICK, BRICK, BRICK, BRICK, gl.RED, gl.UNSIGNED_BYTE, data);
+  }
+
+  // The voxels in this box, [x0, y0, z0, x1, y1, z1], were changed: ask for the bricks that hold them again
+  async changed(box) {
+    const { layer } = this; if (!layer) return;
+    this.edition = (this.edition || 0) + 1; // bricks that are on their way may hold the voxels from before
+    const old = [...this.slotOf.keys()].map(k => k.split(',').map(Number)).filter(([l, ...at]) => at.every((v, k) => { const f = layer.factors[l][k]; return (v * 64 - 1) * f < box[k + 3] && ((v + 1) * 64 + 1) * f > box[k] }));
+    if (this.stale?.layer !== layer) this.stale = { layer, keys: new Set() };
+    const { edition, stale: { keys } } = this; // with those that an earlier change asked for and that have not come yet
+    for (const b of [...old, [this.top, 0, 0, 0]]) keys.add(b.join());
+    const want = [...keys].map(k => k.split(',').map(Number));
+    await Promise.all(Array.from({ length: Math.ceil(want.length / 24) }, async (_, i) => {
+      const some = want.slice(i * 24, i * 24 + 24), data = await this.fetchBricks(layer.id, some);
+      if (this.layer !== layer || edition !== this.edition) return;
+      some.forEach((b, n) => { keys.delete(b.join()); const s = this.slotOf.get(b.join()); if (s !== undefined) this._write(s, new Uint8Array(data, n * BRICK ** 3, BRICK ** 3)) });
+    }));
+    this.touch();
   }
 
   // ---- graph
@@ -627,6 +647,12 @@ export class Scene {
     const p = new T.Vector3(x, y, z).applyMatrix4(this.camera.matrixWorldInverse), k = h / 2 / Math.tan(FOV / 2);
     return p.z < 0 ? [w / 2 - pad / 2 + k * p.x / -p.z, h / 2 - k * p.y / -p.z] : null;
   }
+  scaleAt([x, y, z]) { const p = new T.Vector3(x, y, z).applyMatrix4(this.camera.matrixWorldInverse); return this.box.clientHeight / 2 / Math.tan(FOV / 2) / Math.max(1e-6, -p.z) } // screen pixels per length at this place
+  ray(x, y) { // the line of sight under a point of the canvas: a place and a direction
+    const ray = new T.Raycaster(); ray.setFromCamera(new T.Vector2(x / this.box.clientWidth * 2 - 1, 1 - y / this.box.clientHeight * 2), this.camera);
+    return [...ray.ray.origin.toArray(), ...ray.ray.direction.toArray()];
+  }
+  get clip() { return [this.shared.clipMin.value.toArray(), this.shared.clipMax.value.toArray()] }
   goTo([x, y, z], radius) { this.focus.set(x, y, z); this.distance = Math.min(this.distance, Math.max(.12, 25 * radius / (this.size || 100))); this.touch() }
 
   setMarks(name, on) { for (const m of this.marks || []) if (m.name === name) m.visible = on; this.touch() }
@@ -658,7 +684,7 @@ export class Scene {
   }
   zoom(by) { this.distance = Math.max(.004, Math.min(4, this.distance * by)); this.touch() }
   touch() { this.dirty = true }
-  setPad(pixels) { this.pad = pixels; this.touch() } // covered at the right side
+  setPad(right, left = 0) { this.pad = right - left; this.touch() } // pixels that are covered at the sides
   setBack(name) { // black or white
     this.shared.back.value.set(...BACK[name]); this.volumeMaterial.uniforms.ink.value.set(...name === 'white' ? [.22, .27, .36] : [.88, .94, 1]);
     for (const [kind, c] of Object.entries(MARKS[name])) this.dots[kind].uniforms.solid.value.copy(rgb(c));
@@ -834,9 +860,17 @@ export class Scene {
     };
     el.tabIndex = 0;
     el.setAttribute('aria-label', '3D view. Arrow keys turn it, plus and minus zoom.');
-    el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); down.set(e.pointerId, [e.clientX, e.clientY]); if (down.size === 1) moved = 0; this.drag = true });
+    const at = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] };
+    // a tool can take a drag that begins on a vessel; until it has decided, the view stays still
+    el.addEventListener('pointerdown', e => {
+      el.setPointerCapture(e.pointerId); down.set(e.pointerId, [e.clientX, e.clientY]); if (down.size === 1) moved = 0; this.drag = true;
+      if (down.size === 1 && this.tool?.begin && e.button === 0 && !e.shiftKey) { const mine = this.grab = { sure: false }; this.tool.begin(at(e)).then(yes => { if (yes) mine.sure = true; else if (this.grab === mine) this.grab = null }) }
+      else if (this.grab) { this.tool?.cancel?.(); this.grab = null }
+    });
+    el.addEventListener('pointerleave', () => this.tool?.hover?.(null));
     el.addEventListener('pointermove', e => {
-      const p = down.get(e.pointerId); if (!p) return;
+      const p = down.get(e.pointerId); if (!p) { this.tool?.hover?.(at(e)); return }
+      if (this.grab) { moved += Math.abs(e.clientX - p[0]) + Math.abs(e.clientY - p[1]); down.set(e.pointerId, [e.clientX, e.clientY]); this.tool.move(at(e)); return }
       const dx = e.clientX - p[0], dy = e.clientY - p[1];
       moved += Math.abs(dx) + Math.abs(dy);
       if (down.size === 2) {
@@ -846,11 +880,11 @@ export class Scene {
       else { this.yaw -= dx * .006; this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch + dy * .006)) }
       down.set(e.pointerId, [e.clientX, e.clientY]); act();
     });
-    const up = e => { if (!down.delete(e.pointerId)) return; this.drag = down.size > 0; this.touch(); if (e.type === 'pointerup' && moved < 5 && !down.size && e.button === 0) { const r = el.getBoundingClientRect(); this.onPick?.(this.pick(e.clientX - r.left, e.clientY - r.top), [e.clientX - r.left, e.clientY - r.top]) } };
+    const up = e => { if (!down.delete(e.pointerId)) return; this.drag = down.size > 0; this.touch(); if (this.grab) { this.grab = null; if (e.type === 'pointerup') this.tool?.end?.(at(e)); else this.tool?.cancel?.(); return } if (e.type === 'pointerup' && moved < 5 && !down.size && e.button === 0) { const r = el.getBoundingClientRect(); this.onPick?.(this.pick(e.clientX - r.left, e.clientY - r.top), [e.clientX - r.left, e.clientY - r.top]) } };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     el.addEventListener('contextmenu', e => e.preventDefault());
     el.addEventListener('wheel', e => { e.preventDefault(); this.zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY * (e.deltaMode ? 20 : 1))) * .003)); act() }, { passive: false });
-    el.addEventListener('dblclick', e => { const r = el.getBoundingClientRect(), hit = this.pick(e.clientX - r.left, e.clientY - r.top); if (hit) { this.focus.set(...hit.point); this.zoom(.5) } });
+    el.addEventListener('dblclick', e => { const r = el.getBoundingClientRect(), hit = !this.tool && this.pick(e.clientX - r.left, e.clientY - r.top); if (hit) { this.focus.set(...hit.point); this.zoom(.5) } });
     el.addEventListener('keydown', e => {
       const go = { ArrowLeft: () => this.yaw -= .1, ArrowRight: () => this.yaw += .1, ArrowUp: () => this.pitch = Math.min(1.5, this.pitch + .1), ArrowDown: () => this.pitch = Math.max(-1.5, this.pitch - .1), '+': () => this.zoom(.8), '=': () => this.zoom(.8), '-': () => this.zoom(1.25) }[e.key];
       if (go) { e.preventDefault(); go(); act() }

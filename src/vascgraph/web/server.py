@@ -346,6 +346,44 @@ class _Handler(BaseHTTPRequestHandler):
             session.drop_mask()
         self._json({})
 
+    def _edit(self, rest, query):
+        """Change the vessel map or the graph by hand. A change of the map is made at once, and one of the graph starts."""
+        o, session = self._body(), self.server.session
+        what, _, do = rest.partition("/")
+        if what == "map" and do in ("paint", "erase", "remove-piece"):
+            k = session.scale()
+            if do == "remove-piece":
+                change = dict(do="remove piece", at=[float(v) / k for v in o["at"]])
+            else:
+                points = [[float(v) / k for v in p] for p in o["points"]]
+                change = dict(do=do, points=points, radius=float(o["radius"]) / k)
+                if o.get("flat"):
+                    change["flat"] = o["flat"]
+            return self._json(session.edit_map(change))
+        if what == "map" and do in ("undo", "redo"):
+            return self._json(session.undo_map(do == "redo"))
+        if what == "map" and do == "start":
+            path, options = self._what(o) if "batch" in o or "path" in o else (None, {})
+            session.start_map(o["how"], path, o.get("threshold"), **options)
+        elif what == "graph" and do == "trace":
+            line = session.trace(o["points"], o.get("radius"), o.get("follow", True), o.get("dark"))
+            return self._json(line)
+        elif what == "graph" and do == "add":
+            session.add_vessel(o["points"], o.get("radius"), o.get("follow", True), o.get("dark"))
+        elif what == "graph" and do == "remove":
+            session.remove_vessels(o["vessels"])
+        elif what == "graph" and do in ("undo", "redo"):
+            session.undo_graph(do == "redo")
+        else:
+            raise _Refused(404, "not found")
+        self._json({})
+
+    def _rays(self, rest, query):
+        o = self._body()
+        self._json(
+            self.server.session.rays(int(rest), o["rays"], o["low"], o["high"], float(o.get("reach") or 0))
+        )
+
     def _sample(self, rest, query):
         self._body()  # unread, it would be taken for the next request
         data, _ = synthetic_vessels(128)
@@ -420,6 +458,8 @@ _POST = {
     "/api/upload": _Handler._upload,
     "/api/open": _Handler._open,
     "/api/mask": _Handler._mask,
+    "/api/edit/": _Handler._edit,
+    "/api/rays/": _Handler._rays,
     "/api/sample": _Handler._sample,
     "/api/spacing": _Handler._respace,
     "/api/run": _Handler._run,

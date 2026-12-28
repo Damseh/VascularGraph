@@ -26,6 +26,20 @@ class Window:
         """The graph made or opened in the browser, or None."""
         return self._server.session.graph
 
+    @property
+    def vessels(self):
+        """A copy of the vessel map as a Volume, with the changes made in the browser, or None.
+
+        It exists once the browser has found the vessels in a raw image, or once you started to change a map there.
+        """
+        session = self._server.session
+        with session._lock:
+            if "map" not in session.layers:
+                return None
+            from ..editing import as_map
+
+            return as_map(session.layers["map"][1].volume)
+
     def close(self):
         """Stop the interface and delete its temporary files."""
         self._server.close()

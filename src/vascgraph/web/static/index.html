@@ -58,6 +58,7 @@
       <p id="torch" class="note" hidden>This step needs PyTorch. Install it with <code>pip install "torch&gt;=2.6"</code> and start VascGraph again.</p>
       <p id="no-torch" class="note" hidden>This step needs PyTorch, which has no current version for a Mac with an Intel processor. Use the Docker version of VascGraph for this step, or open a vessel map made elsewhere.</p>
     </div>
+    <label class="check" id="use-map-row" hidden><input id="use-map" type="checkbox" checked>Use the vessel map that you changed</label>
     <p id="crop-note" class="quiet" hidden></p>
     <details><summary>More settings</summary>
       <div id="raw-more"><label for="probability">Vessel probability above <output id="probability-out">0.5</output></label><input id="probability" type="range" min="0.05" max="0.95" step="0.05" value="0.5"><p class="quiet">Lower finds more vessels.</p><label class="check"><input id="thick" type="checkbox">Look for thick vessels too, which takes longer</label></div>
@@ -68,6 +69,7 @@
       <label for="threads">Processor threads <span class="quiet">empty: all</span></label><input id="threads" type="number" min="1" step="1">
     </details>
     <button id="run" class="main">Make graph</button>
+    <p id="run-note" class="quiet" hidden>This replaces the graph that you changed. Undo under Edit brings it back.</p>
   </form>
 
   <section id="work" hidden aria-live="polite"><p id="work-text"></p><progress id="work-bar"></progress><button id="stop">Stop</button></section>
@@ -119,6 +121,7 @@
     <div class="files" id="files-graph"><span>Graph</span><div class="row wrap"><button data-as="npz">.npz</button><button data-as="json">.json</button><button data-as="graphml">.graphml</button><button data-as="vtp" title="ParaView, VTK">.vtp</button><button data-as="swc" title="Trees only: loops are opened">.swc</button></div></div>
     <div class="files" id="files-surface"><span>3D surface</span><div class="row wrap"><button data-as="glb" title="PowerPoint, Blender">.glb</button><button data-as="ply" title="ParaView, MeshLab">.ply</button><button data-as="stl" title="3D printing, simulation">.stl</button></div></div>
     <div class="files" id="save-map" hidden><span>Vessel map</span><div class="row wrap"><button data-as="map">.nii.gz</button></div></div>
+    <div class="files" id="save-edits" hidden><span>Your changes</span><div class="row wrap"><button data-as="edits" title="To make the same changes again in Python or on the command line">.json</button></div></div>
   </section>
 </aside>
 
@@ -128,10 +131,11 @@
     <div class="choice" id="shown"><label><input type="radio" name="layer" value="raw">Volume</label><label><input type="radio" name="layer" value="map">Vessel map</label><label><input type="radio" name="layer" value="none">Hide</label></div>
     <label class="check" id="graph-toggle"><input id="graph-on" type="checkbox" checked>Graph</label>
     <span class="gap"></span>
+    <button id="edit-on" aria-expanded="false" aria-controls="edit">Edit</button>
     <button id="picture">Save picture</button><button id="reset">Reset view</button><button id="display-on" aria-expanded="true" aria-controls="display">Display</button>
   </nav>
   <div id="stage">
-    <div id="space"></div>
+    <div id="space"></div><canvas id="over" aria-hidden="true"></canvas>
     <div id="plane" hidden><canvas id="slice" tabindex="0" aria-label="Slice. Arrow keys move through the volume."></canvas>
       <div id="slice-bar"><div class="choice"><label><input type="radio" name="axis" value="z" checked>z</label><label><input type="radio" name="axis" value="y">y</label><label><input type="radio" name="axis" value="x">x</label></div><input id="slice-at" type="range" min="0" value="0" aria-label="Slice"><output id="slice-out"></output><button id="slice-in" aria-label="Zoom in">+</button><button id="slice-away" aria-label="Zoom out">−</button></div></div>
     <p id="empty">Open a volume to begin</p>
@@ -140,6 +144,33 @@
     <div id="labels" aria-hidden="true"></div>
     <div id="bar" hidden><span id="bar-text"></span><i id="bar-line"></i></div>
     <div id="vessel" hidden><button id="vessel-close" aria-label="Close">×</button><h2 id="vessel-name"></h2><dl id="vessel-numbers"></dl><div id="end" hidden><h3 id="end-name"></h3><div class="choice" role="radiogroup" aria-labelledby="end-name"><label><input type="radio" name="end-role" value="source">Source</label><label><input type="radio" name="end-role" value="sink">Sink</label><label><input type="radio" name="end-role" value="">Neither</label></div></div></div>
+    <section id="edit" hidden aria-label="Edit"><button id="edit-close" aria-label="Close">×</button><h2>Edit</h2>
+      <div class="choice"><label><input type="radio" name="edit-what" value="map" checked>Vessel map</label><label><input type="radio" name="edit-what" value="graph">Graph</label></div>
+      <div id="edit-map">
+        <div id="map-start"><p class="quiet">There is no vessel map for this image yet. Find the vessels with step 2, or start here.</p><button id="map-empty">Start with an empty map</button><button id="map-pick">Open a vessel map</button><button id="map-browse">Browse disk for one</button><input id="input-map" type="file" multiple hidden></div>
+        <div id="map-tools">
+          <div class="choice"><label><input type="radio" name="map-tool" value="paint" checked>Add</label><label><input type="radio" name="map-tool" value="erase">Erase</label><label title="Remove everything that is connected to a voxel"><input type="radio" name="map-tool" value="piece">Piece</label></div>
+          <div id="brush-row"><label for="brush">Brush radius: <output id="brush-out"></output></label><input id="brush" type="range" min="0.5" max="30" step="0.5" value="3"></div>
+          <div id="brush-kinds" class="choice"><label title="Change this slice only"><input type="radio" name="brush-kind" value="flat" checked>This slice</label><label title="A ball that also reaches into the slices beside this one"><input type="radio" name="brush-kind" value="ball">Ball</label></div>
+          <p id="map-help" class="quiet"></p>
+          <label class="check" id="map-shown-row"><input id="map-shown" type="checkbox" checked>Show the vessel map</label>
+          <div class="row"><button id="map-undo">Undo</button><button id="map-redo">Redo</button></div>
+          <p id="map-count" class="quiet"></p>
+          <button id="map-run" class="main">Make graph from map</button><button id="map-save">Save vessel map</button>
+        </div>
+      </div>
+      <div id="edit-graph" hidden>
+        <div class="choice"><label><input type="radio" name="graph-tool" value="add" checked>Add</label><label><input type="radio" name="graph-tool" value="remove">Remove</label></div>
+        <div id="add-panel"><p id="add-help" role="status"></p>
+          <label class="check" id="follow-row"><input id="follow" type="checkbox" checked>Follow the vessel in the image</label>
+          <label for="new-radius">Radius <span class="quiet">empty: automatic</span></label><input id="new-radius" type="number" min="0" step="any">
+          <button id="vessel-add" class="main">Add segment</button><div class="row"><button id="vessel-back">Step back</button><button id="vessel-clear">Cancel</button></div></div>
+        <div id="remove-panel" hidden><p id="remove-help" role="status"></p>
+          <button id="remove-part">Choose all connected</button><button id="remove-now" class="main">Remove segment</button><button id="remove-clear">Choose none</button></div>
+        <div class="row"><button id="graph-undo">Undo</button><button id="graph-redo">Redo</button></div>
+        <p class="quiet">The numbers, the flow directions and the files follow each change.</p>
+      </div>
+    </section>
     <form id="display" hidden>
       <div id="volume-display"><h2>Volume</h2>
         <div id="style" class="choice"><label><input type="radio" name="style" value="brightest" checked>See through</label><label><input type="radio" name="style" value="surface">Surface</label></div>
@@ -162,6 +193,7 @@
 </main>
 
 <dialog id="files"><form method="dialog"><h2>Browse this computer</h2><div class="row"><input id="files-path" aria-label="Folder or file"><button id="files-go" value="go">Go</button></div><ul id="files-list"></ul><div class="row"><button value="cancel">Cancel</button><button id="files-folder" value="folder">Open this folder as one volume</button></div></form></dialog>
+<dialog id="sure"><form method="dialog"><h2>Drop your changes?</h2><p id="sure-text"></p><div class="row"><button value="cancel">Cancel</button><button value="ok" class="main">Go on</button></div></form></dialog>
 <dialog id="ask"><form method="dialog" id="ask-form"><h2 id="ask-title"></h2><div id="ask-body"></div><div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="main">Open</button></div></form></dialog>
 <dialog id="share"><form method="dialog"><h2>Share as one page</h2><label for="share-title">Title</label><input id="share-title" maxlength="200"><label for="share-notes">Notes <span class="quiet">for example the sample, the microscope or your question</span></label><textarea id="share-notes" rows="4" maxlength="5000"></textarea>
 <label class="check" id="share-image-row"><input id="share-image" type="checkbox" checked>Include the raw image, at a lower resolution when it is large</label><p class="quiet">Anyone who gets the file can see everything in it.</p><div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="main" id="share-ok">Save the page</button></div></form></dialog>

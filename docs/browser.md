@@ -134,6 +134,11 @@ with reasons, and nothing is used until you press **Make the directed graph**.
 It needs one more package: `pip install "anthropic>=2.2"`. The Docker version has it. The text you write about the scan helps most,
 for example "mouse cortex, z = 0 is the brain surface".
 
+## Change it by hand
+
+**Edit** opens the tools that add and remove vessels, in the vessel map and in the graph. [Change it by hand](editing.md) describes
+them.
+
 ## 5. Share and save
 
 **Share as one page** saves one HTML file with the 3D view, the slices, the numbers and your notes. It opens in any current
@@ -154,6 +159,7 @@ import vascgraph
 window = vascgraph.view("vessels.nii.gz")   # or an array, or view(volume, graph)
 window.address                              # open this yourself if no page appears
 window.graph                                # the graph made in the browser, or None
+window.vessels                              # a copy of the vessel map, with your changes, or None
 window.show(graph=vascgraph.extract("vessels.nii.gz"))
 window.close()
 ```
