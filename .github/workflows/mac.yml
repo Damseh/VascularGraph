@@ -1,0 +1,22 @@
+# The same tests on a Mac. They have a file of their own because GitHub sometimes has no free Mac and cancels the run,
+# which would mark the tests of all other systems as failed too.
+name: Mac tests
+on:
+  push:
+    branches: [master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: brew install libomp && echo "OpenMP_ROOT=$(brew --prefix libomp)" >> "$GITHUB_ENV"
+      - run: pip install ".[test,all]"
+      - run: vascgraph check
+      - run: python -m pytest tests

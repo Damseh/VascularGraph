@@ -4,7 +4,7 @@
 Give it a scan from a microscope or an MRI scanner. It finds the vessels, turns them into a graph with centrelines, radii and branch points, and builds a smooth 3D model. Set where blood enters and leaves, and you get a directed graph for blood flow simulation.</p>
 
 <p align="center">
-<a href="https://github.com/Damseh/VascularGraph/actions/workflows/tests.yml"><img alt="Automatic tests on Linux, macOS, Windows and Docker" src="https://github.com/Damseh/VascularGraph/actions/workflows/tests.yml/badge.svg?branch=master"></a>
+<a href="https://github.com/Damseh/VascularGraph/actions/workflows/tests.yml"><img alt="Automatic tests on Linux, Windows and Docker" src="https://github.com/Damseh/VascularGraph/actions/workflows/tests.yml/badge.svg?branch=master"></a>
 <img alt="Python 3.10 to 3.14" src="https://img.shields.io/badge/python-3.10%20to%203.14-3776ab">
 <img alt="Runs on Linux, macOS and Windows" src="https://img.shields.io/badge/runs%20on-Linux%20%7C%20macOS%20%7C%20Windows-555">
 <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2ea44f"></a>
@@ -165,7 +165,7 @@ rows = vascgraph.process_folder("scans", "results", segment=lambda scan: scan.da
 
 ## Tested
 
-The badge at the top shows the latest automatic run. The tests use vessels with a known answer and also cover unequal voxel spacing, every kind of input file, damaged files, the 3D surface and the browser interface.
+The badge at the top shows the latest automatic run on Linux, Windows and Docker. The [Mac tests](https://github.com/Damseh/VascularGraph/actions/workflows/mac.yml) run separately, because GitHub sometimes has no free Mac. The tests use vessels with a known answer and also cover unequal voxel spacing, every kind of input file, damaged files, the 3D surface and the browser interface.
 
 | System | Python | Tested |
 |---|---|---|
