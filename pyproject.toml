@@ -9,7 +9,7 @@ description = "Turn 3D vessel maps into graphs with centrelines, radii and branc
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/vascgraph/data/SOURCES.md"]
 authors = [{ name = "Rafat Damseh" }]
 keywords = ["blood vessels", "vascular", "graph", "skeleton", "centreline", "microscopy", "angiography"]
 classifiers = [
@@ -37,9 +37,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-all = ["networkx>=2.8"]
+all = ["networkx>=2.8", "pandas>=1.5"]
 segment = ["torch>=2.6"]
-test = ["pytest>=7", "networkx>=2.8"]
+test = ["pytest>=7", "networkx>=2.8", "pandas>=1.5"]
 
 [project.scripts]
 vascgraph = "vascgraph.__main__:main"

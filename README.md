@@ -59,8 +59,18 @@ If you were given a ready-made file ending in `.whl`, install that instead: `pip
 Use a new environment, as above. The first VascGraph (0.1.0) has the same name for pip, which ignores
 capital letters, so installing this package beside it replaces it.
 
-The extra `[all]` adds NetworkX. Readers for all file types come with the normal install. Use Python 3.12
+The extra `[all]` adds NetworkX and pandas. Readers for all file types come with the normal install. Use Python 3.12
 or newer if you can: on 3.10 and 3.11, `.czi`, `.oir` and (3.10 only) newer OME-Zarr files cannot be read.
+
+### Does it work?
+
+```
+vascgraph check                      # tests the installation in a few seconds, without a download
+vascgraph demo two-photon-map        # a real vessel map to a graph; the files are in vascgraph-demo
+vascgraph demo two-photon            # the same from the raw image; needs [segment] and downloads a model once
+```
+
+`check --segment` also tests segmentation. In Docker, write `docker run --rm vascgraph check`.
 
 ## In the web browser
 
@@ -112,7 +122,16 @@ print(graph)
 graph.save("vessels.csv")
 ```
 
-No data at hand? This makes a small vessel tree and extracts it:
+**Samples.** Four small scans of real vessels come with the package, and `vascgraph samples` lists them:
+
+```python
+scan = vascgraph.sample("two-photon")       # also "two-photon-map", "light-sheet", "mra", and "mra-head" as a download
+```
+
+The [`examples`](examples) folder has a script for each and a [notebook with pictures](examples/quick_start.ipynb).
+Their sources and licences are in [`SOURCES.md`](src/vascgraph/data/SOURCES.md).
+
+This draws a small vessel tree and extracts it:
 
 ```python
 import vascgraph
@@ -128,6 +147,38 @@ From the command line:
 vascgraph vessels.nii.gz vessels.csv
 vascgraph stack.tif vessels.graphml --spacing 0.5,0.5,2 --unit um
 vascgraph big.raw big.npz --size 2000,2000,1000 --dtype uint8
+```
+
+## In your own code or pipeline
+
+`process` goes from a scan to saved files in one call. `segment` is None for a vessel map, the name of a model, or your
+own function:
+
+```python
+result = vascgraph.process("scan.tif", "results", segment="vesselfm")     # result.graph, result.vessels, result.files
+result = vascgraph.process("scan.tif", segment=lambda scan: scan.data > 80)
+
+rows = vascgraph.process_folder("scans", "results", segment="vesselfm")   # every scan in a folder, and summary.csv
+```
+
+```
+vascgraph batch scans --out results --segment vesselfm
+```
+
+A scan that fails does not stop the others, and finished scans are skipped when the same command is started again.
+
+| To use the graph in | |
+|---|---|
+| NetworkX | `graph.to_networkx()`, and back with `VesselGraph.from_networkx(g)` |
+| pandas | `nodes, edges, vessels = graph.to_pandas()` |
+| SciPy | `graph.to_scipy()`, a sparse matrix of link lengths |
+| ParaView, VTK | `graph.save("graph.vtp")`, one line for each vessel |
+| Tree tools | `graph.save("graph.swc")`. Loops are opened, with a warning |
+
+`compare` scores a graph against a known one, for example one made from vessels marked by hand:
+
+```python
+vascgraph.compare(graph, truth)   # precision, recall, distance, radius error, branch points
 ```
 
 ## Equal node spacing and smooth surfaces
@@ -261,7 +312,7 @@ graph.to_networkx()  # needs NetworkX
 Side branches that leave a vessel within about half its radius of each other share one branch point, because a vessel map
 cannot tell them apart from a true crossing. With `accuracy=False` a crossing can be two or three nodes close together.
 
-`graph.save(path)` writes `.csv` (a table of nodes and a table of edges), `.npz`, `.json` or `.graphml`.
+`graph.save(path)` writes `.csv` (a table of nodes and a table of edges), `.npz`, `.json`, `.graphml`, `.vtp` or `.swc`.
 `vascgraph.load("graph.npz")` reads an `.npz` or `.json` file back.
 
 ## Settings that matter most
@@ -283,7 +334,7 @@ before starting Python to choose otherwise.
 ## Tests
 
 ```
-pip install pytest networkx
+pip install pytest networkx pandas
 python -m pytest tests
 ```
 

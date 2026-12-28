@@ -25,6 +25,7 @@ jobs:
       - if: runner.os == 'macOS'
         run: brew install libomp && echo "OpenMP_ROOT=$(brew --prefix libomp)" >> "$GITHUB_ENV"
       - run: pip install ".[test,all]" ${{ matrix.args }}
+      - run: vascgraph check
       - run: python -m pytest tests
   docker:
     runs-on: ubuntu-latest
@@ -32,4 +33,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build --build-arg TORCH= -t vascgraph .
-      - run: docker run --rm vascgraph --version
+      - run: docker run --rm vascgraph check

@@ -278,6 +278,32 @@ class VesselGraph:
         )
         return g
 
+    @classmethod
+    def from_networkx(cls, g, unit: str | None = None) -> VesselGraph:
+        """A graph from a networkx one, such as :meth:`to_networkx` or the first VascGraph makes.
+
+        Each node needs ``x``, ``y`` and ``z``, or ``pos`` with the three. Its radius is ``radius`` or ``r``, and 0
+        without either. ``unit`` replaces the ``unit`` of the networkx graph.
+        """
+        from .convert import from_networkx
+
+        return from_networkx(cls, g, unit)
+
+    def to_pandas(self):
+        """Three pandas tables: nodes, edges, and vessels between branch points. Needs pandas.
+
+        The column ``vessel`` of the edges is the row of the vessel table.
+        """
+        from .convert import pandas_tables
+
+        return pandas_tables(self)
+
+    def to_scipy(self):
+        """The links as a symmetric SciPy sparse matrix of lengths, for ``scipy.sparse.csgraph`` and similar."""
+        from .convert import scipy_matrix
+
+        return scipy_matrix(self)
+
     def save(self, path) -> list[Path]:
         """Write the graph. The ending sets the format, and the files written are returned.
 
@@ -285,6 +311,8 @@ class VesselGraph:
         ``.csv``      two tables, NAME_nodes.csv and NAME_edges.csv
         ``.json``     nodes and edges as lists
         ``.graphml``  for Gephi, Cytoscape and similar programs (needs networkx)
+        ``.vtp``      for ParaView and VTK: a line for each vessel, with the radius at each point
+        ``.swc``      for programs that work on trees, in micrometres. Loops are opened, with a warning
         """
         path = Path(path)
         kind = path.suffix.lower()
@@ -331,8 +359,12 @@ class VesselGraph:
             import networkx as nx
 
             nx.write_graphml(g, path)
+        elif kind in (".vtp", ".swc"):
+            from . import convert
+
+            (convert.write_vtp if kind == ".vtp" else convert.write_swc)(self, path)
         else:
-            raise ValueError(f"cannot write {path.name}: use .npz, .csv, .json or .graphml")
+            raise ValueError(f"cannot write {path.name}: use .npz, .csv, .json, .graphml, .vtp or .swc")
         return [path]
 
 

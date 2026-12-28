@@ -6,7 +6,7 @@ import argparse
 import sys
 import warnings
 
-from . import MODELS, __version__, extract, read_volume, save_volume, segment, supported_formats
+from . import MODELS, __version__, extract, read_volume, save_volume, segment, supported_formats, tools
 
 
 def _three(kind, word):
@@ -34,13 +34,17 @@ def main(argv=None) -> int:
         from .web import main as app
 
         return app(argv[1:])
+    if argv[:1] and argv[0] in tools.COMMANDS:
+        return tools.COMMANDS[argv[0]](argv[1:])
     p = argparse.ArgumentParser(prog="vascgraph", description="Turn a 3D vessel volume into a graph.",
-                                epilog="vascgraph app [file] opens the browser interface instead.")  # fmt: skip
+                                epilog="Other commands: vascgraph app [file] opens the browser interface, "
+                                "check tests the installation, demo runs a sample scan, samples lists them, and "
+                                "batch does many scans. Each has its own --help.")  # fmt: skip
     p.add_argument(
         "volume",
         help=f"vessel map: a folder of slices, DICOM or OME-Zarr, or a file: {' '.join(supported_formats())} .raw",
     )
-    p.add_argument("graph", help="output: .csv (two tables), .npz, .json or .graphml")
+    p.add_argument("graph", help="output: .csv (two tables), .npz, .json, .graphml, .vtp or .swc")
     p.add_argument(
         "--spacing",
         type=_three(float, "the voxel size"),
@@ -79,8 +83,8 @@ def main(argv=None) -> int:
     p.add_argument("--quiet", action="store_true", help="print nothing but errors")
     p.add_argument("--version", action="version", version=f"vascgraph {__version__}")
     a = p.parse_args(argv)
-    if not a.graph.lower().endswith((".csv", ".npz", ".json", ".graphml")):
-        p.error("the output must end in .csv, .npz, .json or .graphml")
+    if not a.graph.lower().endswith((".csv", ".npz", ".json", ".graphml", ".vtp", ".swc")):
+        p.error("the output must end in .csv, .npz, .json, .graphml, .vtp or .swc")
 
     if a.segment and (a.threshold or a.grid):
         p.error("--threshold and --grid are for segmented input; use --probability with --segment")

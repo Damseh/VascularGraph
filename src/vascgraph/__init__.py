@@ -5,13 +5,18 @@
 >>> graph.save("vessels.csv")
 
 A raw image needs one more step first: ``vascgraph.extract(vascgraph.segment("raw.nii.gz"))``.
+``vascgraph.process("raw.nii.gz", "results", segment="vesselfm")`` does both and saves the files.
 """
 
 from importlib.metadata import PackageNotFoundError, version
 
+from .check import check
+from .compare import compare
 from .extraction import Settings, extract
 from .graph import VesselGraph, load
 from .io import ChoiceNeeded, Volume, read_volume, supported_formats
+from .pipeline import Result, process, process_folder
+from .samples import SAMPLES, sample
 from .segmentation import MODELS, download_weights, save_volume, segment
 from .surface import SurfaceMesh
 from .synthetic import synthetic_vessels
@@ -24,15 +29,22 @@ except PackageNotFoundError:  # running from a source folder that is not install
 
 __all__ = [
     "MODELS",
+    "SAMPLES",
     "ChoiceNeeded",
+    "Result",
     "Settings",
     "SurfaceMesh",
     "VesselGraph",
     "Volume",
+    "check",
+    "compare",
     "download_weights",
     "extract",
     "load",
+    "process",
+    "process_folder",
     "read_volume",
+    "sample",
     "save_volume",
     "segment",
     "supported_formats",
