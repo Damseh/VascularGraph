@@ -117,6 +117,18 @@ flow.save("directed.npz")                     # flow.levels, flow.sources, flow.
 
 The suggestions are a start, not an anatomical finding, so check them. Where vessels form loops, the direction is an estimate from lengths and radii, and it is marked as one. The result is the input for a flow simulation, not the simulation itself. [More about blood flow direction](docs/flow.md)
 
+### Inside a two-photon stack, from the raw image to the flow
+
+The whole way for one stack of a mouse brain: look at the raw image in 3D and slice by slice, find the vessels, explore the graph, pick the sources and sinks, make the directed graph, and then follow the flow from the surface down between the capillaries.
+
+<a href="https://damseh.github.io/VascularGraph/demo/two-photon.mp4"><img src="demo/images/two-photon-film.webp" width="100%" alt="Video: a raw two-photon stack in 3D and in slices, the vessels found in it, the graph, the choice of sources and sinks, the directed graph, and then the camera travels along the flow inside the vessels"></a>
+
+<sub>Click the video for the longer version, with a pause button. Finding the vessels and making the graph took about 24 minutes on 4 processor cores without a graphics card, and is sped up. Scan as in Gagnon et al. 2015 and Damseh et al. 2019 and 2021, not included and not for reuse. Vessels found with vesselFM, for research and non-commercial use only. <a href="demo/SOURCES.md">Sources</a>.</sub>
+
+**Travel through the vessels yourself** in the [3D demo](https://damseh.github.io/VascularGraph/demo/?sample=two-photon-deep&stage=4): press "Travel inside", or drag to turn and scroll to zoom.
+
+The sources and sinks here are an example. The shape of a vessel does not tell an artery from a vein, so the widest vessel tree was taken as the source. Capillaries form many loops, so nearly all directions inside the stack are estimates. For a real study, set the arteries and veins that you know.
+
 ## Start
 
 **With Docker**, which sets up everything and opens in your browser:
