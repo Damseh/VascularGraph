@@ -231,6 +231,23 @@ def test_tiles_fit_together_at_any_detail(graph):
     assert all(n == 1 and uses.get((b, a)) == 1 for (a, b), n in uses.items())
 
 
+@pytest.mark.parametrize("seed", [8, 12, 24, 27, 64, 74])  # an end was once cut off in each of these
+def test_coarse_tiles_keep_the_vessel_ends(graph, seed):
+    moved = graph.positions + np.random.default_rng(seed).normal(0, 0.05, graph.positions.shape)
+    g = vascgraph.VesselGraph(moved, graph.radii, graph.edges)
+    d = measure.drawing(g, measure.vessels(g), 1.0)
+    ends = []
+    for detail in (0.4, 1.8):
+        parts = []
+        for low in d["tiles"]:
+            low = [v * d["cells"] for v in low]
+            m = d["shape"].mesh(low, [v + d["cells"] for v in low], detail)
+            parts.append(m["points"][np.unique(m["triangles"])])
+        points = np.concatenate(parts)
+        ends.append(np.concatenate([points.min(0), points.max(0)]))
+    assert abs(ends[0] - ends[1]).max() < 0.4 * graph.radii.max()
+
+
 # ---- the whole way
 
 

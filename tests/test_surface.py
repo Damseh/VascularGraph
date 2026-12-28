@@ -165,6 +165,22 @@ def test_ready_for_simulation(graph, detail):
     assert m.volume == pytest.approx(graph.surface(detail=0.4).volume, rel=0.01)
 
 
+@pytest.mark.parametrize("seed", range(8))
+def test_large_triangles_keep_the_vessel_ends(graph, seed):
+    # the same vessels, moved by a few hundredths of a voxel, as another compiler or another scan would give them
+    moved = graph.positions + np.random.default_rng(seed).normal(0, 0.05, graph.positions.shape)
+    g = VesselGraph(moved, graph.radii, graph.edges)
+    fine = g.surface(detail=0.4)
+    for detail in (1, 2):
+        m = g.surface(detail=detail)
+        about = m.check()
+        assert about["ok"] and (about["parts"], about["loops"]) == (g.n_parts, g.n_loops)
+        assert m.volume == pytest.approx(fine.volume, rel=0.01)
+        assert np.percentile(corners(m).min(1), 1) > 8
+        for side in (np.min, np.max):
+            assert abs(side(m.points, 0) - side(fine.points, 0)).max() < 0.4 * graph.radii.max()
+
+
 @pytest.mark.parametrize("seed", [2, 4, 6])
 def test_random_vessels_are_clean(seed):
     # winding vessels of many widths that touch, cross and end in each other
