@@ -84,6 +84,13 @@ In the [browser interface](browser.md), open the scan and press **Add a mask**.
 - **Use the whole scan and the mask,** not a scan whose skull is cut away already. The cut edge can look like a vessel.
 - **A warning about different places** means that the two files disagree on where they lie in the body. Check the mask on the slices.
 
+To try it, two of the [samples](samples.md) are whole heads, and VascGraph has a mask for each:
+
+<!-- needs weights -->
+```python
+vessels = vascgraph.segment(vascgraph.sample("mra-head"), model="vesselsim", mask=vascgraph.sample_mask("mra-head"), mask_grow=3)
+```
+
 The mask works for any other part you want to keep, and for a vessel map:
 
 ```python

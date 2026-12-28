@@ -30,7 +30,7 @@ Four small scans of real vessels come with VascGraph, and two whole heads are do
 | `mra-head` | A whole human head, MR angiography | raw image, 28 MB download | 350 x 448 x 160 |
 | `mra-kitware` | A whole human head, MR angiography, from the data of the [paper](cite.md) | raw image, 26 MB download | 448 x 448 x 128 |
 
-`vascgraph samples` lists them. They are open data of other groups, with their own licences. Name the source when you show or use
+`vascgraph samples` lists them. They are data of other groups, with their own licences. Name the source when you show or use
 them: [sources and licences](https://github.com/Damseh/VascularGraph/blob/master/src/vascgraph/data/SOURCES.md).
 The terms of `mra-kitware` allow research, teaching and medical development. Do not pass that scan on.
 
@@ -96,5 +96,5 @@ line with `scan` to use your own file.
 | `4_mr_angiogram.py` | A raw MR angiogram of brain arteries | yes |
 | `5_many_scans.py` | A folder of scans with one table of results | no |
 | `6_in_your_pipeline.py` | Your own segmentation, and the graph in NetworkX, pandas, SciPy and ParaView | no |
-| `7_whole_head.py` | A raw scan of a whole head, with a brain mask | yes |
+| `7_whole_head.py` | A raw scan of a whole head, with a brain mask. Downloads the scan and takes about 3 minutes | yes |
 | [`quick_start.ipynb`](https://github.com/Damseh/VascularGraph/blob/master/examples/quick_start.ipynb) | A notebook with pictures, which you can read on GitHub | no |
