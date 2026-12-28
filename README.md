@@ -1,21 +1,86 @@
-# vascgraph
+<h1 align="center">VascGraph</h1>
 
-> **Looking for the older version?** It is on the [`original-version`](https://github.com/Damseh/VascularGraph/tree/original-version) branch.
+<p align="center"><b>VascGraph generates anatomical models of vascular maps from different image acquisitions.</b><br>
+Give it a scan from a microscope or an MRI scanner. It finds the vessels, turns them into a graph with centrelines, radii and branch points, and builds a smooth 3D model.</p>
 
-Turns a 3D vessel map (a segmented volume) into a graph: centrelines, vessel radii, branch points and
-the links between them. The work is done in C++ on all processor cores, block by block, so the volume
-does not have to fit in memory.
+<p align="center">
+<a href="https://github.com/Damseh/VascularGraph/actions/workflows/tests.yml"><img alt="Automatic tests on Linux, macOS, Windows and Docker" src="https://github.com/Damseh/VascularGraph/actions/workflows/tests.yml/badge.svg?branch=master"></a>
+<img alt="Python 3.10 to 3.14" src="https://img.shields.io/badge/python-3.10%20to%203.14-3776ab">
+<img alt="Runs on Linux, macOS and Windows" src="https://img.shields.io/badge/runs%20on-Linux%20%7C%20macOS%20%7C%20Windows-555">
+<a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2ea44f"></a>
+<a href="https://doi.org/10.1109/TMI.2020.3027500"><img alt="IEEE Transactions on Medical Imaging, 2020" src="https://img.shields.io/badge/paper-IEEE%20TMI%202020-b31b1b"></a>
+</p>
 
-This is an early version (alpha) of a full rewrite. It can also find the vessels in raw images first, and has an
-interface in the web browser. The original code is also in the [`legacy`](legacy) folder, unchanged.
+<p align="center"><a href="https://damseh.github.io/VascularGraph/demo/"><img src="demo/images/hero.webp" width="100%" alt="A two-photon scan of the mouse brain becomes a vessel map, then a graph, then a 3D model"></a></p>
 
-## Install
+<p align="center"><b><a href="https://damseh.github.io/VascularGraph/demo/">Open the 3D demo</a></b> &nbsp;·&nbsp; <a href="docs/index.md">Documentation</a> &nbsp;·&nbsp; <a href="docs/install.md">Install</a> &nbsp;·&nbsp; <a href="docs/quick-start.md">Quick start</a> &nbsp;·&nbsp; <a href="docs/samples.md">Samples</a> &nbsp;·&nbsp; <a href="examples">Examples</a></p>
 
-There are two ways. Docker sets up everything by itself. pip is better if you want to use VascGraph from Python.
+> [!NOTE]
+> Version 1.0 is a full rewrite and an early release (alpha). The older version is on the [`original-version`](https://github.com/Damseh/VascularGraph/tree/original-version) branch.
 
-### With Docker
+## From scan to model
 
-Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Mac, Windows) or Docker Engine (Linux), then:
+Every example starts from the image. The vessels were found by VascGraph's segmentation step, and no expert labels were used. Click a picture to turn and zoom the result in your browser.
+
+### Two-photon microscopy: mouse cortex
+
+<a href="https://damseh.github.io/VascularGraph/demo/?sample=two-photon"><img src="demo/images/two-photon.jpg" width="100%" alt="Two-photon example: raw scan, vessels found, graph and 3D model"></a>
+
+A stack 0.5 mm wide and 0.1 mm deep: 389 vessels, 162 branch points, 15.8 mm in total. The authors of the dataset had already reduced the noise in this image.
+
+A whole stack, 0.6 mm wide and 0.7 mm deep, from the brain surface down to the capillaries:
+
+<a href="https://damseh.github.io/VascularGraph/demo/?sample=two-photon-deep"><img src="demo/images/two-photon-deep.jpg" width="100%" alt="Second two-photon example: raw scan, vessels found, graph and 3D model"></a>
+
+It has 2,794 vessels, 1,576 branch points and 171 mm of vessel, 97% of it in one connected network. Some faint capillaries are missed, and so is a wide, dim vessel at one edge. <sub>Scan as in Gagnon et al. 2015 and Damseh et al. 2019 and 2021. Only pictures and the resulting model are shown here, and the scan is not included. <a href="demo/SOURCES.md">Sources</a>.</sub>
+
+### MRI: deep veins of the human brain
+
+<a href="https://damseh.github.io/VascularGraph/demo/?sample=mri"><img src="demo/images/mri.jpg" width="100%" alt="MRI example: raw scan, veins found, graph and 3D model"></a>
+
+A T2*-weighted scan at 10.5 tesla, without contrast agent. The veins are the dark lines: 1,524 vessels, 754 branch points, 7.0 m in total. This is a slab 22 mm thick with only the veins 18 mm or more below the brain surface, and the uneven brightness was corrected first.
+
+### MR angiography: brain arteries, without the skull
+
+<a href="https://damseh.github.io/VascularGraph/demo/?sample=mra"><img src="demo/images/mask.webp" width="100%" alt="MR angiogram: the vessels of the whole head, then only those inside the brain mask, then the graph and the 3D model"></a>
+
+In a scan of the whole head, vessels of the neck, scalp and face are found too (grey). Load a brain mask with the scan, and only the vessels of the brain are kept (red): 164 vessels, 65 branch points, 2.4 m in total.
+
+```
+vascgraph head.nii.gz graph.csv --segment vesselsim --mask brain.nii.gz --mask-grow 3
+```
+
+The mask can come from any brain extraction tool. The masks here were made with [SynthStrip](https://w3id.org/synthstrip). `--mask-grow 3` widens it by 3 mm, so that arteries on the surface of the brain stay in. [More about masks](docs/segmentation.md)
+
+**Checked against an expert.** The same steps on a scan from the data used in the 2020 paper, compared afterwards with the vessel tree that came with it. This is one person's scan:
+
+<p><img src="demo/images/kitware.jpg" width="100%" alt="Healthy volunteer seen from above: raw scan, graph without a mask, graph with a brain mask"></p>
+
+| | Without mask | With mask |
+|---|---|---|
+| Expert vessel length found, within 1 mm | 27% | 47% |
+| VascGraph vessel length that lies on an expert vessel, within 1 mm | 49% | 70% |
+
+The mask helps a lot, but many thin vessels are still missed.
+
+<sub>The MR brain images from healthy volunteers were collected and made available by the CASILab at The University of North Carolina at Chapel Hill and were distributed by the MIDAS Data Server at Kitware, Inc. <a href="https://marron.web.unc.edu/brain-artery-tree-data/">Data and terms</a>.</sub>
+
+<sub>These are results as the program made them, and no expert has corrected them. Expect some missed, broken or false vessels, and look at your own results before you measure them. Scans, licences and exact steps are in <a href="demo/SOURCES.md">demo/SOURCES.md</a>.</sub>
+
+## How it works
+
+<a href="https://damseh.github.io/VascularGraph/demo/?sample=method"><img src="demo/images/method.webp" width="100%" alt="The method: a vessel map is filled with nodes, the nodes contract to the vessel middle, and radii are measured"></a>
+
+1. **Vessel map.** Found in the scan by a published segmentation model, or loaded by you.
+2. **Fill with nodes.** The vessels are filled with nodes, each linked to its neighbours.
+3. **Contract.** Step by step, the nodes are pulled towards the vessel middle until only the centrelines are left.
+4. **Measure and refine.** Centrelines are recentred, lost branches recovered, false ones removed, and the radius is measured at every node.
+
+The moving dots above are the real contraction steps on a piece of the two-photon example. [More about the method](docs/method.md).
+
+## Start
+
+**With Docker**, which sets up everything and opens in your browser:
 
 ```
 git clone https://github.com/Damseh/VascularGraph.git
@@ -23,355 +88,83 @@ cd VascularGraph
 docker compose up
 ```
 
-The first start builds the image, which takes a few minutes and about 2 GB of disk. Then open the address that it prints,
-with its key. Press Ctrl+C to stop, and run `docker compose up` again to go on another day.
-
-- **Your files:** drop them on the page, or put a folder behind **Browse disk** with
-  `VASCGRAPH_DATA=/path/to/scans docker compose up`. In Windows PowerShell, run `$env:VASCGRAPH_DATA="C:\scans"` first.
-- **Memory:** Docker Desktop gives containers only part of the computer's memory. Raise it under Settings, Resources for large volumes.
-- **After an update** (`git pull`), run `docker compose up --build`.
-- **Without the interface:** `docker run --rm -v "$PWD:/data" --user $(id -u):$(id -g) vascgraph vessels.nii.gz graph.csv`
-  takes the same options as the command line below.
-- **NVIDIA graphics card:** see the notes in the [`Dockerfile`](Dockerfile). Not tried yet.
-
-### With pip
-
-You need Python 3.10 or newer.
+**With pip**, to use it from Python (3.10 or newer, and a C++ compiler):
 
 ```
-python3 -m venv vessels
-source vessels/bin/activate
 pip install "vascgraph[segment] @ git+https://github.com/Damseh/VascularGraph.git"
+vascgraph check                         # tests the installation in a few seconds
+vascgraph demo two-photon-map results   # a real vessel map to a graph
+vascgraph demo two-photon results       # the same from the raw image; downloads a model once
+vascgraph app                           # opens the interface in your browser
 ```
-
-`[segment]` adds PyTorch, a large download. Leave it out if your volumes are already segmented.
-
-This compiles the C++ code, so it needs a compiler:
-
-- **Linux**: `g++` 9 or newer, for example `sudo apt install g++`.
-- **Mac**: run `xcode-select --install` and `brew install libomp`, then `export OpenMP_ROOT=$(brew --prefix libomp)` before
-  pip. Segmentation needs an Apple processor and macOS 14 or newer, because PyTorch no longer supports other Macs.
-- **Windows**: Visual Studio Build Tools with the C++ workload and its Clang tools, and
-  `--config-settings=cmake.args=-TClangCL` in the pip command. Docker is easier.
-
-If you were given a ready-made file ending in `.whl`, install that instead: `pip install "<file>.whl[segment]"`. It needs no compiler.
-
-Use a new environment, as above. The first VascGraph (0.1.0) has the same name for pip, which ignores
-capital letters, so installing this package beside it replaces it.
-
-The extra `[all]` adds NetworkX and pandas. Readers for all file types come with the normal install. Use Python 3.12
-or newer if you can: on 3.10 and 3.11, `.czi`, `.oir` and (3.10 only) newer OME-Zarr files cannot be read.
-
-### Does it work?
-
-```
-vascgraph check                      # tests the installation in a few seconds, without a download
-vascgraph demo two-photon-map        # a real vessel map to a graph; the files are in vascgraph-demo
-vascgraph demo two-photon            # the same from the raw image; needs [segment] and downloads a model once
-```
-
-`check --segment` also tests segmentation. In Docker, write `docker run --rm vascgraph check`.
-
-## In the web browser
-
-```
-vascgraph app
-```
-
-opens the interface in your browser. Drop a file, choose whether it is a raw image or a vessel map, and press
-**Make graph**. Raw images need the `segment` extra, described below. You can then turn and zoom the volume and the
-graph, check the graph on the slices and click a vessel to measure it.
-
-- **Smooth walls.** The vessels are drawn as one smooth surface with rounded branch points. This is for looking only: the
-  graph and all numbers stay as the method made them. **Draw as** also offers a tube for each link and the bare centrelines.
-- **Distance between nodes.** Puts the nodes at equal steps along each vessel, 0.5, 1 or 2 voxels or your own value. The
-  original graph is kept, and **As made by the method** brings it back.
-- **Keep only the largest connected part.** Leaves out the small pieces that are not connected to the main vessel tree, and
-  says how much of the vessel length is left. The original graph is kept.
-- **Share as one page.** Saves one HTML file with the 3D view, the slices, the numbers and your notes. It opens in any
-  current browser without VascGraph and without internet, so you can send it to a colleague.
-- **Save everything.** A .zip with the tables, the graph, the 3D surface, the vessel map, the page and a text that says
-  how the result was made, with the same steps as Python code. Each file can also be saved alone, and the view as a picture
-  with a scale bar.
-
-- Everything stays on your computer: the page works offline and answers that computer only. Only the
-  weights of a segmentation model are downloaded, once.
-- **Browse disk** opens large files where they are, without a copy. `vascgraph app scan.nii.gz` opens a file at once.
-- The volume is sent to the browser in pieces, at the resolution the view needs, so it can be larger than the memory
-  of the graphics card. Volumes in compressed files are unpacked to the temporary folder first.
-- Crop before making the graph to try settings on a small part. Positions still count from the corner of the whole volume.
-- The browser needs WebGL 2, which current Chrome, Edge, Firefox and Safari have.
-- On a remote machine, run `vascgraph app --no-browser --port 8200` there and `ssh -L 8200:127.0.0.1:8200 machine`
-  on your computer, then open the address it prints.
-
-From Python or a notebook:
-
-```python
-window = vascgraph.view("scan.nii.gz")        # or an array, or view(volume, graph)
-window.graph                                  # the graph made in the browser
-window.close()
-```
-
-The 3D view uses [three.js](https://threejs.org), which is included under its MIT licence.
-
-## Quick start
 
 ```python
 import vascgraph
 
-graph = vascgraph.extract("vessels.nii.gz")
-print(graph)
-graph.save("vessels.csv")
-```
-
-**Samples.** Four small scans of real vessels come with the package, and `vascgraph samples` lists them:
-
-```python
-scan = vascgraph.sample("two-photon")       # also "two-photon-map", "light-sheet", "mra"
-```
-
-Two whole heads are downloaded when you ask for them: `"mra-head"` (28 MB), and `"mra-kitware"` (26 MB), which is from the
-data of the paper and may not be passed on. `vascgraph.sample_mask(name)` gives a brain mask for each.
-
-The [`examples`](examples) folder has a script for each and a [notebook with pictures](examples/quick_start.ipynb).
-Their sources and licences are in [`SOURCES.md`](src/vascgraph/data/SOURCES.md).
-
-This draws a small vessel tree and extracts it:
-
-```python
-import vascgraph
-
-volume, truth = vascgraph.synthetic_vessels()
-graph = vascgraph.extract(volume, spacing=(1, 1, 1), unit="um")
+vessels = vascgraph.segment("scan.nii.gz")    # skip this if you already have a vessel map
+graph = vascgraph.extract(vessels)
 print(graph.summary())
+
+graph.save("vessels.csv")                     # or .graphml, .json, .npz
+graph.surface().save("vessels.glb")           # opens in PowerPoint and Blender
 ```
 
-From the command line:
+**Samples.** Small two-photon, light-sheet and MR angiography scans come with the package, for a quick try: [see them all](docs/samples.md), or start from the scripts and the notebook in [`examples`](examples).
 
-```
-vascgraph vessels.nii.gz vessels.csv
-vascgraph stack.tif vessels.graphml --spacing 0.5,0.5,2 --unit um
-vascgraph big.raw big.npz --size 2000,2000,1000 --dtype uint8
-```
+**Only the main vessel tree.** `--largest-part`, `graph.largest_part()` or a checkbox in the browser keeps the largest connected part and leaves out the small pieces that are not connected to it.
 
-## In your own code or pipeline
-
-`process` goes from a scan to saved files in one call. `segment` is None for a vessel map, the name of a model, or your
-own function:
+**In your own pipeline.** One call goes from a scan, or a whole folder of scans, to saved files. You can plug in your own segmentation, and use the graph in NetworkX, pandas, SciPy and ParaView:
 
 ```python
-result = vascgraph.process("scan.tif", "results", segment="vesselfm")     # result.graph, result.vessels, result.files
-result = vascgraph.process("scan.tif", segment=lambda scan: scan.data > 80)
-
-rows = vascgraph.process_folder("scans", "results", segment="vesselfm")   # every scan in a folder, and summary.csv
+result = vascgraph.process("scan.tif", "results", segment="vesselfm")
+rows = vascgraph.process_folder("scans", "results", segment=lambda scan: scan.data > 80)
 ```
 
-```
-vascgraph batch scans --out results --segment vesselfm
-```
+[Compilers, Windows and graphics cards](docs/install.md) · [Choosing a segmentation model](docs/segmentation.md) · [Settings and measurements](docs/graph.md) · [Output files](docs/files.md) · [Pipelines](docs/pipelines.md)
 
-A scan that fails does not stop the others, and finished scans are skipped when the same command is started again.
+**It reads** NIfTI, DICOM, NRRD, MetaImage, TIFF, OME-Zarr, Imaris, Zeiss, Nikon, Leica, Olympus, HDF5, MATLAB, NumPy, Amira, Scanco, MINC, FreeSurfer, VTK and raw files. [Details for each format](docs/input.md).
 
-| To use the graph in | |
-|---|---|
-| NetworkX | `graph.to_networkx()`, and back with `VesselGraph.from_networkx(g)` |
-| pandas | `nodes, edges, vessels = graph.to_pandas()` |
-| SciPy | `graph.to_scipy()`, a sparse matrix of link lengths |
-| ParaView, VTK | `graph.save("graph.vtp")`, one line for each vessel |
-| Tree tools | `graph.save("graph.swc")`. Loops are opened, with a warning |
+## Tested
 
-`compare` scores a graph against a known one, for example one made from vessels marked by hand:
+The badge at the top shows the latest automatic run. The tests use vessels with a known answer and also cover unequal voxel spacing, every kind of input file, damaged files, the 3D surface and the browser interface.
 
-```python
-vascgraph.compare(graph, truth)   # found, right, NetMets rates, distance, radius error, branch points
-```
-
-## Equal node spacing and smooth surfaces
-
-These make new objects. The graph they start from does not change.
-
-```python
-even = graph.resample(1)                 # nodes 1 voxel apart along each vessel; 0.5, 2 or any other value works too
-even = graph.resample(5, voxels=False)   # or 5 units of length apart
-walls = graph.surface()                  # smooth vessel walls as one closed triangle mesh
-walls.save("vessels.glb")                # .glb for PowerPoint and Blender, .ply for ParaView, .stl for printing
-```
-
-```
-vascgraph vessels.nii.gz vessels.csv --node-spacing 1 --surface vessels.glb
-```
-
-A vessel holds a whole number of steps, so the step in each vessel is the nearest one that fits. Junctions and vessel
-ends keep their places.
-
-The surface follows a smoothed centreline and a smoothed radius with round cross-sections, and has fillets where vessels
-branch. `graph.surface(smooth=2)` is smoother and `smooth=0` keeps the measured lines and radii. Measure on the graph, not
-on the surface. The mesh is made for simulation too: `walls.check()` shows that it is closed and that no triangles cross.
-
-## Starting from a raw image
-
-`extract` needs a segmented volume. If you have the raw image, `segment` finds the vessels first:
-
-```python
-vessels = vascgraph.segment("raw.nii.gz")
-graph = vascgraph.extract(vessels)
-vascgraph.save_volume(vessels, "vessels.nii.gz")   # to check it in an image viewer
-```
-
-```
-vascgraph raw.nii.gz graph.csv --segment vesselfm --save-vessels vessels.nii.gz
-```
-
-This needs PyTorch, from the `[segment]` extra or the Docker image. A graphics card is used when there is one. The
-weights are downloaded on first use and kept in a cache folder (set `VASCGRAPH_CACHE` to choose it).
-`weights=` takes a file that you downloaded yourself, for a computer without internet.
-
-This step uses published models by other groups. It is not part of the VascGraph method. Cite the model you use.
-
-| Model | Good for | Licence of the weights | Download |
-|---|---|---|---|
-| `vesselfm` (default) | Microscopy and light-sheet, and MR angiography cropped to the vessels | **Research and non-commercial use only.** This also covers the segmentations it makes, and so graphs made from them. [Terms](https://huggingface.co/bwittmann/vesselFM/blob/main/LICENSE) | 126 MB |
-| `vesselsim` | Whole-head MR angiography. Missed most vessels in two-photon stacks | CC BY 4.0 | 522 MB |
-
-| Setting | When to change it |
-|---|---|
-| `clip=(1, 99.9)` | Percentiles of the brightness that become black and white. VesselSim uses `(1, 99)`. |
-| `threshold=0.5` | Lower it when vessels are missing, raise it when background is picked up. |
-| `scales=(1,)` | `(1, 0.5)` also looks at half resolution. It helps when vessels are many voxels wide, and can harm capillaries that are only a few voxels wide. |
-| `vessels="bright"` | `"dark"` when vessels are darker than their surroundings. |
-| `min_size=200` | Separate pieces smaller than this many voxels are removed. |
-
-Always look at the segmentation before you trust the graph. On a scan of a whole head, scalp and other tissue
-outside the brain is often taken for vessel, so use a brain mask, as described next. CT is the hardest case, because
-bone looks like vessel too: do not use either model on a whole-head CT without checking it closely.
-
-## Removing the skull with a mask
-
-If you have a mask of the brain, or of any other part you want, only what is inside it is used:
-
-```python
-vessels = vascgraph.segment("angio.nii.gz", model="vesselsim", mask="brain.nii.gz", mask_grow=3)
-graph = vascgraph.extract(vessels)
-
-scan = vascgraph.apply_mask("angio.nii.gz", "brain.nii.gz")   # the scan without the skull
-vascgraph.save_volume(scan, "angio_brain.nii.gz")
-```
-
-```
-vascgraph angio.nii.gz graph.csv --segment vesselsim --mask brain.nii.gz --mask-grow 3
-```
-
-In the browser, open the scan and press **Add a mask**. The skull disappears from the view, and **Make graph** uses the rest.
-
-- **The mask** can be any file that VascGraph opens. It must have the same voxels as the scan. Every value above 0 is
-  inside. You get a warning when NIfTI or MetaImage files say that the two lie in different places.
-- **`mask_grow`** moves the border of the mask outwards, here by 3 mm. The arteries at the base of the brain lie at its border,
-  and a tight mask can cut them. Arteries of the neck, face and scalp are outside a brain mask and are left out.
-- **A segmented volume** works too: `vascgraph.extract("vessels.nii.gz", mask="brain.nii.gz")`.
-- **Give `segment` the whole scan** and the mask, not a scan whose skull is already cut away: the cut edge can look like a vessel.
-- VascGraph does not make the mask. [SynthStrip](https://w3id.org/synthstrip) makes one from an MR angiogram.
-
-## Input
-
-`read_volume` and `extract` recognise these, as a single file, inside a ZIP file, or as a folder:
-
-| What | Ending | Voxel spacing read from the file |
+| System | Python | Tested |
 |---|---|---|
-| NIfTI, Analyze | `.nii`, `.nii.gz`, `.hdr` + `.img` | yes |
-| NRRD, MetaImage | `.nrrd`, `.nhdr`, `.mha`, `.mhd` | yes |
-| DICOM | a folder, a ZIP file, `.dcm`, `.ima` | yes |
-| TIFF: ImageJ, OME, BigTIFF, plain | `.tif`, `.tiff`, `.btf` | when ImageJ or OME-TIFF gives it |
-| One image for each slice | a folder of TIFF, PNG, BMP, JPEG or JPEG 2000 | only from a SkyScan log |
-| OME-Zarr | `.ome.zarr` folder, `.zarr.zip`, `.ozx` | yes |
-| Imaris | `.ims` | yes |
-| Zeiss | `.czi` (Python 3.12 or newer), `.lsm` | yes |
-| Nikon | `.nd2` | yes |
-| Leica | `.lif` | yes |
-| Olympus, Evident | `.oir` (Python 3.12 or newer), `.oib`, `.oif` | yes |
-| HDF5 | `.h5`, `.hdf5` | when `element_size_um` is there |
-| MATLAB | `.mat` | no |
-| NumPy | `.npy`, `.npz` | no |
-| Amira, Avizo | `.am` | yes |
-| Scanco | `.isq` | yes |
-| MINC, FreeSurfer | `.mnc`, `.mgh`, `.mgz` | yes |
-| VTK | `.vti`, `.vtk` | yes |
-| Raw voxels | `.raw` | no; give the size and the type: `read_volume(path, shape=(x, y, z), dtype="uint8")` |
+| Linux | 3.10, 3.14 | On every change |
+| Linux | 3.11, 3.12, 3.13 | By hand, for 1.0.0a7 |
+| macOS, Apple processor | 3.13 | On every change |
+| Windows | 3.13 | On every change |
+| Docker on Linux | 3.13 in the image | Builds and starts on every change. Raw image to graph tried by hand |
 
-For `extract`, the input must already be segmented. Every voxel above `threshold` (0 unless you change it) is vessel.
+**Accuracy**, on 18 synthetic volumes with a known answer that were not used for tuning:
 
-**Several channels, time points or images.** Nothing is guessed. The error lists what is there, and you choose:
-
-```python
-volume = vascgraph.read_volume("brain.czi", channel="CD31")   # or channel=2, counted from 0
-volume = vascgraph.read_volume("scans.lif", image=1, time=0)
-volume = vascgraph.read_volume("brain.ome.zarr", level=2)     # a smaller copy (OME-Zarr, Imaris)
-graph = vascgraph.extract(volume)
-```
-
-The error is a `vascgraph.ChoiceNeeded`, with the names in `.choices` and the argument to set in `.option`.
-Some programs save the slices of a stack as time points; `time="z"` reads them as slices. The command line
-has `--channel`, `--time`, `--image` and `--level`.
-
-**DICOM.** Slices are ordered by their position in the body, not by file name. Values are in the unit the scan
-states, such as Hounsfield units. Missing slices and tilted scans give a warning.
-
-**Order of the axes.** NumPy arrays have axes z, y, x: slices first. Spacings and positions are always
-x, y, z. An array from nibabel has axes x, y, z, so pass `array.transpose()`.
-
-**Voxel spacing.** `spacing=(x, y, z)` replaces what the file says. A spacing that cannot be right, such as
-slices 0.0001 µm apart, is ignored with a warning. When there is none, voxels are taken as cubes of side 1 and
-a warning says so. Volumes with unequal spacing are resampled to cubic
-working voxels as they are read. Their side is the finest spacing; `grid=` changes it.
-
-**Memory.** Uncompressed files are read block by block. Large compressed ones are unpacked to a temporary file
-first; set `TMPDIR` if your disk for temporary files is small. Files of Zeiss, Leica, Olympus, MATLAB and MINC
-are loaded into memory.
-
-## Output
-
-```python
-graph.positions      # one row per node: x, y, z, in the unit of the spacing
-graph.radii          # vessel radius at each node
-graph.edges          # pairs of node numbers
-graph.junctions      # nodes where vessels branch
-graph.ends           # nodes where vessels end
-graph.n_loops, graph.n_parts, graph.total_length
-graph.vessels()      # each vessel between branch points: nodes, length, mean radius, volume, tortuosity
-graph.to_networkx()  # needs NetworkX
-```
-
-Side branches that leave a vessel within about half its radius of each other share one branch point, because a vessel map
-cannot tell them apart from a true crossing. With `accuracy=False` a crossing can be two or three nodes close together.
-
-`graph.save(path)` writes `.csv` (a table of nodes and a table of edges), `.npz`, `.json`, `.graphml`, `.vtp` or `.swc`.
-`vascgraph.load("graph.npz")` reads an `.npz` or `.json` file back.
-
-## Settings that matter most
-
-| Setting | Meaning |
+| Measure | Result |
 |---|---|
-| `block=100` | Side of a block in working voxels. Smaller blocks need less memory. |
-| `margin=16` | Overlap around a block. Make it at least the largest vessel radius, in working voxels. |
-| `threads=None` | Processor threads. All of them by default. The result does not depend on this. |
-| `accuracy=True` | Measures radii on the vessel section, recovers lost branches, removes false ones and places branch points. |
-| `settings=Settings(...)` | The contraction itself. The defaults fit most volumes. |
+| Distance to the true centreline | 0.28 voxel on average |
+| Radius error | 3.0% on average |
+| Branch points found | 648 of 666, with 4 false ones |
 
-The same installed package gives the same graph every time. Builds from another compiler can differ in a
-small number of nodes, because the last digits of their arithmetic differ. For a study, use one build throughout.
+**Speed**, on 4 processor cores, from a vessel map to the graph:
 
-While threads wait for each other they sleep, so several runs can share a machine. Set `OMP_WAIT_POLICY`
-before starting Python to choose otherwise.
+| Volume | Time | Peak memory |
+|---|---|---|
+| 400 × 400 × 400, 5.4 million vessel voxels | 18 s | 0.24 GB |
+| 800 × 800 × 800, 43 million vessel voxels | 2 min 24 s | 0.62 GB |
 
-## Tests
+**Known limits**
 
-```
-pip install pytest networkx pandas
-python -m pytest tests
-```
+- Whole-head CT does not work yet, because bone is taken for vessel.
+- Finding vessels needs PyTorch, which has no current version for Macs with an Intel processor. Docker is the way there, but it has not been tried on a Mac.
+- The two segmentation models are tested by hand on Linux, not in the automatic tests.
+- NVIDIA graphics cards, and Docker on Mac and Windows, have not been tried.
+- The accuracy above was measured on synthetic vessels. On real scans, only one angiogram has been compared with an expert's vessels so far, and about half of the vessel length was found.
 
-## Cite
+## Licence and citation
 
-R. Damseh, P. Delafontaine-Martel, P. Pouliot, F. Cheriet, F. Lesage. *Laplacian Flow Dynamics on Geometric Graphs for
-Anatomical Modeling of Cerebrovascular Networks.* IEEE Transactions on Medical Imaging, 2020.
+The code is free under the [MIT licence](LICENSE). The segmentation models have their own terms: **vesselFM is for research and non-commercial use only, and that also covers the vessel maps and graphs made with it**, including the two-photon and MRI examples on this page. VesselSim (CC BY 4.0) has no such limit.
 
-If you used a segmentation model, cite it as well: `vascgraph.MODELS["vesselfm"].citation`.
+If VascGraph helps your work, please cite:
+
+> R. Damseh, P. Delafontaine-Martel, P. Pouliot, F. Cheriet, F. Lesage. *Laplacian Flow Dynamics on Geometric Graphs for Anatomical Modeling of Cerebrovascular Networks.* IEEE Transactions on Medical Imaging, 2020. [doi:10.1109/TMI.2020.3027500](https://doi.org/10.1109/TMI.2020.3027500)
+
+[BibTeX, and what to cite for the segmentation models](docs/cite.md)

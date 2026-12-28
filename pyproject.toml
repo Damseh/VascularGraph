@@ -48,7 +48,7 @@ vascgraph = "vascgraph.__main__:main"
 minimum-version = "0.10"
 wheel.py-api = "cp312"
 wheel.packages = ["src/vascgraph"]
-sdist.exclude = ["dist", "build"]
+sdist.exclude = ["dist", "build", "demo"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
