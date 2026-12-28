@@ -11,6 +11,7 @@ class Remesh {
  public:
   typedef array<int32_t, 3> Tri;
   static constexpr float WIDEST = 1.1f;  // longest sides, as a share of the radius, that still give a round vessel
+  static constexpr float DEEPEST = .3f;  // how far the middle of a triangle may be from the wall, as a share of the radius
 
   Remesh(const Surface& s, vector<F3> points, vector<Tri> triangles, float detail)
       : p(std::move(points)), tri(std::move(triangles)), grid(s), detail(min(detail, WIDEST)) {
@@ -148,11 +149,18 @@ class Remesh {
     return x;
   }
 
-  // A new shape for a triangle: not folded over, and facing out of the vessel.
+  // Whether a triangle cuts through the vessel instead of lying along its wall. Its corners are on the wall, but a
+  // large triangle at the end of a thin vessel can have its middle deep inside, and then the end gets lost.
+  bool cuts(const Corners& c) {
+    const Surface::Found f = grid.look((c[0] + c[1] + c[2]) * (1 / 3.f));
+    return fabs(f.d) > DEEPEST * f.radius;
+  }
+
+  // A new shape for a triangle: not folded over, facing out of the vessel, and along the wall.
   bool fits(const Corners& before, const Corners& after) {
     const F3 m = normal(after);
     const float l = norm3(m);
-    if (l < 1e-12f) return false;
+    if (l < 1e-12f || (cuts(after) && !cuts(before))) return false;
     const F3 o = normal(before);
     if (quality(before) > .15f) {
       const float same = dot3(m, o), both = l * norm3(o);
@@ -307,6 +315,7 @@ class Remesh {
     if (min(quality(one), quality(other)) < before + .02f || linked(c, d)) return false;
     const F3 whole = unit3(normal(corners(two[0])) + normal(corners(two[1]))), m = unit3(normal(one)), n = unit3(normal(other));
     if (dot3(m, whole) < .75f || dot3(n, whole) < .75f) return false;
+    if ((cuts(one) || cuts(other)) && !cuts(corners(two[0])) && !cuts(corners(two[1]))) return false;
     // an edge across the vessel would cut a corner off
     if (before > .1f && fabs(grid.look((p[c] + p[d]) * .5f).d) > fabs(grid.look((p[a] + p[b]) * .5f).d) + .06f * size[a]) return false;
     tri[two[0]] = {a, d, c};
@@ -318,9 +327,9 @@ class Remesh {
     return true;
   }
 
-  // thin, or facing into the vessel
+  // thin, through the vessel, or facing into it
   bool bad(const Corners& c) {
-    if (quality(c) < .12f) return true;
+    if (quality(c) < .12f || cuts(c)) return true;
     const F3 m = normal(c);
     return dot3(m, grid.look((c[0] + c[1] + c[2]) * (1 / 3.f)).n) < .1f * norm3(m);
   }
