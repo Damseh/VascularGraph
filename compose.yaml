@@ -1,0 +1,14 @@
+# docker compose up          then open the address it prints
+# VASCGRAPH_DATA=~/scans docker compose up          to use another folder for "Browse disk"
+services:
+  vascgraph:
+    build: .
+    image: vascgraph
+    init: true
+    ports:
+      - "127.0.0.1:8200:8200" # this computer only
+    volumes:
+      - "${VASCGRAPH_DATA:-.}:/data"
+      - models:/cache
+volumes:
+  models:

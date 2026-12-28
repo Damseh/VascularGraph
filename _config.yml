@@ -1,1 +1,41 @@
-theme: jekyll-theme-minimal
+# The documentation site. GitHub Pages builds it from the default branch.
+# docs/ holds the pages and demo/ the 3D demo. See docs/contributing.md to build it on your computer.
+title: VascGraph
+description: Turn 3D images of blood vessels into graphs with centrelines, radii and branch points
+remote_theme: just-the-docs/just-the-docs@v0.12.0
+plugins:
+  - jekyll-remote-theme
+  - jekyll-relative-links
+relative_links:
+  enabled: true
+  collections: false
+color_scheme: vascgraph
+heading_anchors: true
+back_to_top: true
+back_to_top_text: Back to top
+nav_external_links:
+  - title: 3D demo
+    url: /demo/
+aux_links:
+  GitHub:
+    - https://github.com/Damseh/VascularGraph
+gh_edit_link: true
+gh_edit_link_text: Suggest a change to this page
+gh_edit_repository: https://github.com/Damseh/VascularGraph
+gh_edit_branch: master
+gh_edit_view_mode: edit
+footer_content: VascGraph is free software under the MIT licence.
+defaults:
+  - scope: { path: docs }
+    values: { layout: default }
+exclude:
+  - legacy
+  - src
+  - tests
+  - examples
+  - README.md
+  - CMakeLists.txt
+  - Dockerfile
+  - compose.yaml
+  - pyproject.toml
+  - docs/make_reference.py

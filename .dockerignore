@@ -1,0 +1,7 @@
+*
+!pyproject.toml
+!CMakeLists.txt
+!README.md
+!LICENSE
+!src
+**/__pycache__

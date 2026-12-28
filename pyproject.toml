@@ -1,0 +1,62 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "vascgraph"
+version = "1.0.0a7"
+description = "Turn 3D vessel maps into graphs with centrelines, radii and branch points"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "src/vascgraph/data/SOURCES.md"]
+authors = [{ name = "Rafat Damseh" }]
+keywords = ["blood vessels", "vascular", "graph", "skeleton", "centreline", "microscopy", "angiography"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: C++",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Image Processing",
+  "Private :: Do Not Upload",
+]
+dependencies = [
+  "numpy>=1.23",
+  "tifffile>=2022.8",
+  "imagecodecs>=2023.3",
+  "h5py>=3.8",
+  "zarr>=2.16",
+  "scipy>=1.10",
+  "pydicom>=3.0",
+  "nibabel>=5.0",
+  "nd2>=0.10",
+  "liffile>=2025.5",
+  "oiffile>=2025.5",
+  "czifile>=2026.3; python_version >= '3.12'",
+  "oirfile>=2026.3; python_version >= '3.12'",
+]
+
+[project.optional-dependencies]
+all = ["networkx>=2.8", "pandas>=1.5"]
+segment = ["torch>=2.6"]
+test = ["pytest>=7", "networkx>=2.8", "pandas>=1.5"]
+
+[project.scripts]
+vascgraph = "vascgraph.__main__:main"
+
+[tool.scikit-build]
+minimum-version = "0.10"
+wheel.py-api = "cp312"
+wheel.packages = ["src/vascgraph"]
+sdist.exclude = ["dist", "build", "demo"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["weights: downloads the published weights (set VASCGRAPH_TEST_WEIGHTS=1 to run)"]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+ignore = ["C408", "FURB167"]
