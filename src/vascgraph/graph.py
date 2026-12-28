@@ -297,7 +297,9 @@ class VesselGraph:
             notes,
         )
 
-    def add_vessel(self, points, radius: float | None = None, *, follow=None, dark: bool = False) -> VesselGraph:
+    def add_vessel(
+        self, points, radius: float | None = None, *, follow=None, dark: bool = False
+    ) -> VesselGraph:
         """A new graph with one more vessel. This graph stays as it is, and its nodes keep their numbers.
 
         A :class:`~vascgraph.DirectedGraph` gets its directions again. When a source or sink sits at the end of a vessel that is

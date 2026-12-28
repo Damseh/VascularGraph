@@ -421,7 +421,9 @@ class Session:
         if any(b - a < 2 for a, b in part):
             raise ValueError("The cropped part lies outside the vessel map.")
         (x0, x1), (y0, y1), (z0, z1) = part
-        volume = Volume(layer.volume.data[z0:z1, y0:y1, x0:x1], layer.spacing, self.source["unit"], layer.volume.name)
+        volume = Volume(
+            layer.volume.data[z0:z1, y0:y1, x0:x1], layer.spacing, self.source["unit"], layer.volume.name
+        )
         return volume, tuple((a + f) * s for (a, _), f, s in zip(part, first, layer.spacing))
 
     def _own(self, data, threshold=0):
@@ -811,7 +813,9 @@ class Session:
         def work():
             info = {k: v for k, v in graph.info.items() if k not in _MARKS}
             marks = (
-                dict(sources=sources, sinks=sinks, levels_from=levels_from, openings=openings) if sources or sinks else {}
+                dict(sources=sources, sinks=sinks, levels_from=levels_from, openings=openings)
+                if sources or sinks
+                else {}
             )
             shown = VesselGraph(graph.positions, graph.radii, graph.edges, graph.unit, {**info, **marks})
             flow = self._direct(shown, vessels)

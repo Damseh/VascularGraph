@@ -117,6 +117,8 @@ flow.save("directed.npz")                     # flow.levels, flow.sources, flow.
 
 The suggestions are a start, not an anatomical finding, so check them. Where vessels form loops, the direction is an estimate from lengths and radii, and it is marked as one. The result is the input for a flow simulation, not the simulation itself. [More about blood flow direction](docs/flow.md)
 
+**Repair the network first.** In the browser you can add and erase vessel voxels, slice by slice or in 3D, and add and remove segments of the graph. `vascgraph edit` and the Python functions do the same. [Change it by hand](docs/editing.md)
+
 ### Inside a two-photon stack, from the raw image to the flow
 
 The whole way for one stack of a mouse brain: look at the raw image in 3D and slice by slice, find the vessels, explore the graph, pick the sources and sinks, make the directed graph, and then follow the flow from the surface down between the capillaries.

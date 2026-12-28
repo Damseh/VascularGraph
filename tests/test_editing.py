@@ -267,7 +267,9 @@ def test_editing_a_map_on_the_command_line(run, tmp_path):
                      "--remove-piece", "1.5,1.5,3", "--erase", "0,5,10")  # fmt: skip
     assert code == 0 and "wrote" in said
     out = vascgraph.read_volume(tmp_path / "out.nii.gz")
-    assert out.spacing == (0.5, 0.5, 1) and out.data[10, 10].tolist() == [0] + [1] * 39 and out.data.sum() == 39
+    assert (
+        out.spacing == (0.5, 0.5, 1) and out.data[10, 10].tolist() == [0] + [1] * 39 and out.data.sum() == 39
+    )
     (tmp_path / "e.json").write_text(json.dumps(dict(map=[dict(do="paint", points=[[0, 0, 0]], radius=0.1)])))
     assert run(tmp_path / "out.nii.gz", tmp_path / "again.nii", "--edits", tmp_path / "e.json")[0] == 0
     assert vascgraph.read_volume(tmp_path / "again.nii").data.sum() == 40
@@ -278,7 +280,9 @@ def test_editing_a_graph_on_the_command_line(run, letter, tmp_path):
     code, said = run(tmp_path / "g.npz", "--list")
     assert code == 0 and len(said.splitlines()) == 4 and "from node" in said
     # numbers are those of the file, also after a vessel was removed
-    code, said = run(tmp_path / "g.npz", tmp_path / "out.npz", "--remove", 8, "--add", 15, "12,0,0", "--add", 13, 2)
+    code, said = run(
+        tmp_path / "g.npz", tmp_path / "out.npz", "--remove", 8, "--add", 15, "12,0,0", "--add", 13, 2
+    )
     got = vascgraph.load(tmp_path / "out.npz")
     assert code == 0 and "note:" in said and got.n_loops == 1 and len(got.sinks) == 1
     assert got.positions[got.sinks[0]].tolist() == [12, 0, 0]

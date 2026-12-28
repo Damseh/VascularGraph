@@ -701,10 +701,14 @@ def test_changing_the_vessel_map(page, tree, tree_file):
     state = page.wait()
     layer = state["layers"]["map"]
     whole = tree[0].astype("u1")
-    plane = lambda z: np.frombuffer(page.get(f"/api/slice/{layer}?axis=z&index={z}"), "u1").reshape(whole.shape[1:]) > 0
+    plane = lambda z: (
+        np.frombuffer(page.get(f"/api/slice/{layer}?axis=z&index={z}"), "u1").reshape(whole.shape[1:]) > 0
+    )
     np.testing.assert_array_equal(plane(30), whole[30] > 0)
     # the page counts in voxels here, and the change is in micrometres
-    got = json.loads(page.post("/api/edit/map/paint", dict(points=[[2, 3, 30], [9, 3, 30]], radius=1.5, flat="z")))
+    got = json.loads(
+        page.post("/api/edit/map/paint", dict(points=[[2, 3, 30], [9, 3, 30]], radius=1.5, flat="z"))
+    )
     want = vascgraph.paint(vascgraph.Volume(whole, (2, 2, 2)), [(4, 6, 60), (18, 6, 60)], 3, flat="z").data
     np.testing.assert_array_equal(plane(30), want[30] > 0)
     np.testing.assert_array_equal(plane(29), whole[29] > 0)
@@ -724,7 +728,9 @@ def test_changing_the_vessel_map(page, tree, tree_file):
     page.wait()
     made = page.server.session.graph
     assert len(made.info["map_edits"]["edits"]) == 1 and made.info["spacing"]
-    again = vascgraph.edit(vascgraph.Volume(whole, (2, 2, 2), "um"), json.loads(page.get("/api/export/edits")))
+    again = vascgraph.edit(
+        vascgraph.Volume(whole, (2, 2, 2), "um"), json.loads(page.get("/api/export/edits"))
+    )
     np.testing.assert_array_equal(again.data, want)
     with zipfile.ZipFile(io.BytesIO(page.get("/api/export/all"))) as z:
         text = z.read("how_this_was_made.txt").decode()

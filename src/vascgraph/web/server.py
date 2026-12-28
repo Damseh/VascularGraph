@@ -380,7 +380,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _rays(self, rest, query):
         o = self._body()
-        self._json(self.server.session.rays(int(rest), o["rays"], o["low"], o["high"], float(o.get("reach") or 0)))
+        self._json(
+            self.server.session.rays(int(rest), o["rays"], o["low"], o["high"], float(o.get("reach") or 0))
+        )
 
     def _sample(self, rest, query):
         self._body()  # unread, it would be taken for the next request
