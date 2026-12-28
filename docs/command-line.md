@@ -43,6 +43,7 @@ These need the `segment` extra. See [Find the vessels](segmentation.md).
 | `--segment MODEL` | The input is a raw image. Find the vessels with `vesselfm` or `vesselsim` |
 | `--dark` | Vessels are darker than their surroundings |
 | `--probability P` | Lower finds more vessels. 0.5 unless you change it |
+| `--scales LIST` | Resolutions to segment at, 1 unless you change it. `1,0.5` helps when vessels are many voxels wide |
 | `--save-vessels FILE` | Also save the vessel map, as `.nii` or `.nii.gz` |
 
 ## Making the graph
@@ -99,7 +100,7 @@ vascgraph batch scans --out results --segment vesselfm
 | `--out FOLDER` | Folder for the results and `summary.csv`. Always needed |
 | `--save LIST` | Files for each scan, with commas between: `npz`, `json`, `csv`, `vessels`, `graphml`, `vtp`, `swc`, `glb`, `ply`, `stl`, `map`. `npz,csv,vessels,map` unless you change it |
 | `--overwrite` | Run finished scans again |
-| `--segment`, `--dark`, `--probability`, `--spacing`, `--unit`, `--channel`, `--margin`, `--largest-part`, `--node-spacing` | As above, the same for all scans |
+| `--segment`, `--dark`, `--probability`, `--scales`, `--spacing`, `--unit`, `--channel`, `--margin`, `--largest-part`, `--node-spacing` | As above, the same for all scans |
 
 It ends with 1 when a scan failed.
 

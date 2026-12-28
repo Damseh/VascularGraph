@@ -34,6 +34,7 @@ class Sample:
     source: str
     licence: str
     extract_options: dict = field(default_factory=dict)  #: settings of :func:`extract` that suit it
+    segment_options: dict = field(default_factory=dict)  #: settings of :func:`segment` that suit it
     model: str = "vesselfm"  #: the model that ``vascgraph demo`` uses for a raw one
     url: str = ""  #: where it is downloaded from; empty when it comes with the package
     sha256: str = ""
@@ -46,9 +47,10 @@ class Sample:
 
 _TEIKARI = "vesselNN_dataset, Teikari et al. 2016, https://github.com/petteriTeikari/vesselNN_dataset"
 _WIDE = {"margin": 24}  # the widest vessel is about 18 voxels in radius
+_BOTH = {"scales": (1, 0.5)}  # at full resolution alone, wide vessels come out hollow or are missed
 
 SAMPLES = {
-    "two-photon": Sample("mouse brain, two-photon microscopy", True, _TEIKARI, "MIT", _WIDE),
+    "two-photon": Sample("mouse brain, two-photon microscopy", True, _TEIKARI, "MIT", _WIDE, _BOTH),
     "two-photon-map": Sample("the same block, vessels marked by hand", False, _TEIKARI, "MIT", _WIDE),
     "light-sheet": Sample(
         "mouse cortex, light-sheet microscopy", True,

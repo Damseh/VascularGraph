@@ -90,14 +90,14 @@ def _demo(argv) -> int:
                 flush=True,
             )
         mask = sample_mask(a.sample)
-        inside = None
+        options = dict(s.segment_options) if model == s.model else {}
         if mask:
             print("using a mask to leave out the scalp and the skull", flush=True)
-            inside = dict(mask=mask, mask_grow=0 if s.brain else 3)
+            options.update(mask=mask, mask_grow=0 if s.brain else 3)
         try:
             result = process(
                 scan, a.folder, segment=model if s.raw else None, save=("npz", "csv", "vessels", "vtp", "glb", "map"),
-                segment_options=inside, extract_options=s.extract_options, progress=progress,
+                segment_options=options if s.raw else None, extract_options=s.extract_options, progress=progress,
             )  # fmt: skip
         except ImportError as e:
             raise ImportError(f"{e}\nWithout it, try: vascgraph demo two-photon-map") from e
@@ -123,7 +123,7 @@ def _demo(argv) -> int:
 
 
 def _batch(argv) -> int:
-    from .__main__ import _choice, _three
+    from .__main__ import _choice, _scales, _three
 
     p = argparse.ArgumentParser(
         prog="vascgraph batch",
@@ -136,6 +136,8 @@ def _batch(argv) -> int:
         "--segment", choices=list(MODELS), help="the scans are raw images: segment them with this model"
     )
     p.add_argument("--dark", action="store_true", help="vessels are darker than their surroundings")
+    p.add_argument("--scales", type=_scales, metavar="LIST",
+                   help="resolutions to segment at; 1,0.5 helps with wide vessels (default 1)")  # fmt: skip
     p.add_argument("--probability", type=float, help="lower finds more vessels (default 0.5)")
     p.add_argument(
         "--spacing", type=_three(float, "the voxel size"), metavar="X,Y,Z", help="voxel size of all scans"
@@ -153,9 +155,9 @@ def _batch(argv) -> int:
                    help=f"files for each scan, from {','.join(FILES)} (default: npz,csv,vessels,map)")  # fmt: skip
     p.add_argument("--overwrite", action="store_true", help="run finished scans again")
     a = p.parse_args(argv)
-    if (a.dark or a.probability is not None) and not a.segment:
-        p.error("--dark and --probability need --segment")
-    chosen = dict(vessels="dark" if a.dark else None, threshold=a.probability)
+    if (a.dark or a.probability is not None or a.scales) and not a.segment:
+        p.error("--dark, --probability and --scales need --segment")
+    chosen = dict(vessels="dark" if a.dark else None, threshold=a.probability, scales=a.scales)
     chosen = {k: v for k, v in chosen.items() if v is not None}
 
     # named only when it is on, so that results from before this option still count as finished

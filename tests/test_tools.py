@@ -186,6 +186,25 @@ def test_commands(tmp_path, capsys):
         main(["batch", f, "--out", "x", "--dark"])
 
 
+def test_settings_reach_the_model(tmp_path, monkeypatch):
+    from vascgraph import pipeline
+
+    seen = []
+
+    def model(volume, **options):
+        seen.append(options)
+        return Volume((volume.data > 70).astype("u1"), volume.spacing, volume.unit, "map")
+
+    monkeypatch.setattr(pipeline, "_segment", model)
+    assert main(["demo", "two-photon", str(tmp_path / "a")]) == 0
+    assert seen[0]["model"] == "vesselfm" and seen[0]["scales"] == (1, 0.5)
+    f = str(vascgraph.save_volume(vascgraph.sample("two-photon"), tmp_path / "s.nii"))
+    assert main(["batch", f, "--out", str(tmp_path / "b"), "--segment", "vesselfm", "--scales", "1,0.5"]) == 0
+    assert seen[1]["scales"] == (1, 0.5)
+    with pytest.raises(SystemExit):
+        main(["batch", f, "--out", "x", "--segment", "vesselfm", "--scales", "half"])
+
+
 def test_compare(tree, graph):
     truth = VesselGraph(tree[1].positions, tree[1].radii, tree[1].edges, "voxel")
     s = vascgraph.compare(graph, truth)

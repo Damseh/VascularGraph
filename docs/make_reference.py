@@ -128,7 +128,7 @@ def entry(name):
     if name == "SAMPLES":
         return (
             "## SAMPLES\n\nThe sample scans, by name. Each one has `title`, `raw` (True for an image that must be segmented), "
-            "`source`, `licence` and `extract_options`, the settings of `extract` that suit it. "
+            "`source`, `licence`, and `segment_options` and `extract_options`, the settings of `segment` and `extract` that suit it. "
             f"[Samples and quick test](samples.md) describes them: {', '.join(f'`{k}`' for k in thing)}."
         )
     parts = [f"## {name}", signature(name, thing), body(thing)]

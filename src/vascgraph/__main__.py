@@ -24,6 +24,13 @@ def _three(kind, word):
     return read
 
 
+def _scales(text):
+    try:
+        return tuple(float(t) for t in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected resolutions such as 1,0.5") from None
+
+
 def _choice(text):
     return int(text) if text.isdecimal() else text
 
@@ -84,6 +91,8 @@ def main(argv=None) -> int:
     )
     g.add_argument("--dark", action="store_true", help="vessels are darker than their surroundings")
     g.add_argument("--probability", type=float, default=0.5, help="lower finds more vessels (default 0.5)")
+    g.add_argument("--scales", type=_scales, metavar="LIST",
+                   help="resolutions to segment at; 1,0.5 helps with wide vessels (default 1)")  # fmt: skip
     g.add_argument("--save-vessels", metavar="FILE", help="also save the vessel map, as .nii or .nii.gz")
     p.add_argument(
         "--largest-part",
@@ -107,8 +116,8 @@ def main(argv=None) -> int:
 
     if a.segment and (a.threshold or a.grid):
         p.error("--threshold and --grid are for segmented input; use --probability with --segment")
-    if not a.segment and (a.dark or a.save_vessels or a.probability != 0.5):
-        p.error("--dark, --save-vessels and --probability need --segment")
+    if not a.segment and (a.dark or a.save_vessels or a.scales or a.probability != 0.5):
+        p.error("--dark, --save-vessels, --scales and --probability need --segment")
     if a.save_vessels and not a.save_vessels.lower().endswith((".nii", ".nii.gz")):
         p.error("--save-vessels must end in .nii or .nii.gz")
     if not 0 <= a.mask_grow < float("inf"):
@@ -138,7 +147,7 @@ def main(argv=None) -> int:
             if a.segment:
                 volume = segment(
                     volume, model=a.segment, spacing=spacing, unit=unit, threshold=a.probability,
-                    vessels="dark" if a.dark else "bright", progress=progress if live else None, **mask,
+                    vessels="dark" if a.dark else "bright", scales=a.scales or (1.0,), progress=progress if live else None, **mask,
                 )  # fmt: skip
                 spacing, unit, mask = None, None, {}  # the segmentation carries them
                 if a.save_vessels:

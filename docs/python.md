@@ -627,7 +627,7 @@ so a little of the scalp can stay and a few vessels at the border can be missing
 
 ## SAMPLES
 
-The sample scans, by name. Each one has `title`, `raw` (True for an image that must be segmented), `source`, `licence` and `extract_options`, the settings of `extract` that suit it. [Samples and quick test](samples.md) describes them: `two-photon`, `two-photon-map`, `light-sheet`, `mra`, `mra-head`, `mra-kitware`.
+The sample scans, by name. Each one has `title`, `raw` (True for an image that must be segmented), `source`, `licence`, and `segment_options` and `extract_options`, the settings of `segment` and `extract` that suit it. [Samples and quick test](samples.md) describes them: `two-photon`, `two-photon-map`, `light-sheet`, `mra`, `mra-head`, `mra-kitware`.
 
 ## synthetic_vessels
 
