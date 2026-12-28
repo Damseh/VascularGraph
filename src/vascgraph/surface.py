@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import os
 import struct
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from ._engine import core
 from .graph import VesselGraph
@@ -63,32 +66,95 @@ def build(graph: VesselGraph, smooth: float, fillet: float, detail: float) -> Su
     shape = make(graph, vessels(graph)["link"], side, smooth, fillet)
     tiles, _ = shape.tiles(1)
     with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
-        found = pool.map(lambda c: shape.mesh(c, [v + 1 for v in c], detail), tiles.tolist())
-        found = [m for m in found if len(m["triangles"])]
-    if not found:
-        none = np.zeros((0, 3), "f4")
-        return SurfaceMesh(
-            none, none, np.zeros((0, 3), "u4"), none[:, 0], none[:, 0].astype("u4"), graph.unit
-        )
-    many = {
-        k: np.concatenate([m[k] for m in found]) for k in ("points", "normals", "radii", "vessel", "cell")
-    }
-    shift = np.cumsum([0, *(len(m["points"]) for m in found[:-1])])
-    triangles = np.concatenate([m["triangles"] + np.uint32(s) for m, s in zip(found, shift.tolist())])
-    # neighbouring tiles share the points on their common side
-    _, first, same = np.unique(many["cell"], return_index=True, return_inverse=True)
-    triangles = same.reshape(-1).astype("u4")[triangles]
-    normals = many["normals"][first, :3].astype("f4")
+        found = list(pool.map(lambda c: shape.mesh(c, [v + 1 for v in c], detail), tiles.tolist()))
+        points, triangles = _join(found)
+        # even out the triangles along the borders between the tiles, in tiles that lie across them
+        for shift in (1 / 2, 1 / 4):
+            points, triangles = _improve(shape, points, triangles, detail, shift, pool)
+    m = shape.finish(points, triangles)
+    # a few triangles can pass through each other in narrow gaps: draw those places finer
+    for attempt in range(6):
+        crossing = core.crossings(m["points"], m["triangles"])
+        if not len(crossing):
+            break
+        points, triangles = _redraw(shape, m["points"], m["triangles"], crossing, detail, attempt)
+        m = shape.describe(points, triangles)
+    else:
+        left = len(core.crossings(m["points"], m["triangles"]))
+        if left:
+            warnings.warn(f"{left} triangles of the surface pass through each other", stacklevel=3)
+    normals = m["normals"][:, :3].astype("f4")
     normals /= np.linalg.norm(normals, axis=1, keepdims=True) + 1e-9
     return SurfaceMesh(
-        (many["points"][first] * side).astype("f4"), normals, triangles, (many["radii"][first] * side).astype("f4"),
-        many["vessel"][first], graph.unit,
+        (m["points"] * side).astype("f4"), normals, m["triangles"].astype("u4"),
+        (m["radii"] * side).astype("f4"), m["vessel"], graph.unit,
     )  # fmt: skip
+
+
+def _join(found):
+    """One mesh from the tiles. Neighbours have the points on their common border at exactly the same place."""
+    if not found:
+        return np.zeros((0, 3), "f4"), np.zeros((0, 3), "i4")
+    points = np.concatenate([m["points"] for m in found])
+    border = np.flatnonzero(np.concatenate([m["border"] for m in found]))
+    shift = np.cumsum([0, *(len(m["points"]) for m in found[:-1])])
+    triangles = np.concatenate([m["triangles"] + np.int32(s) for m, s in zip(found, shift.tolist())])
+    number = np.arange(len(points))
+    if len(border):
+        place = (points[border] + 0.0).view("V12").reshape(-1)
+        _, first, same = np.unique(place, return_index=True, return_inverse=True)
+        number[border] = border[first][same.reshape(-1)]
+    return _used(points, number[triangles])
+
+
+def _used(points, triangles):
+    keep = np.zeros(len(points), bool)
+    keep[triangles.reshape(-1)] = True
+    return points[keep], (np.cumsum(keep, dtype="i4") - 1).astype("i4")[triangles]
+
+
+def _improve(shape, points, triangles, detail, shift, pool):
+    if not len(triangles):
+        return points, triangles
+    middle = points[triangles].mean(1)
+    tile = np.floor(middle / core.SURFACE_CELL + shift).astype(np.int64)
+    _, tile = np.unique(tile, axis=0, return_inverse=True)
+    order = np.argsort(tile.reshape(-1), kind="stable")
+    cuts = np.flatnonzero(np.diff(tile.reshape(-1)[order])) + 1
+
+    def work(own):
+        old, new = np.unique(triangles[own], return_inverse=True)
+        p, t, was = shape.improve(points[old], new.reshape(-1, 3).astype("i4"), detail, 2)
+        return p, t, np.where(was >= 0, old[was], -1)
+
+    done = list(pool.map(work, np.split(order, cuts)))
+    shifts = np.cumsum([len(points), *(len(p) for p, _, _ in done[:-1])]).tolist()
+    everything = np.concatenate([points, *(p for p, _, _ in done)])
+    out = [np.where(was >= 0, was, np.arange(len(p)) + s)[t] for (p, t, was), s in zip(done, shifts)]
+    return _used(everything, np.concatenate(out))
+
+
+def _redraw(shape, points, triangles, where, detail, attempt):
+    """New, smaller triangles around the given ones."""
+    near = np.zeros(len(points), bool)
+    near[triangles[where]] = True
+    for _ in range(3 + attempt):
+        own = near[triangles].any(1)
+        near[triangles[own]] = True
+    old, new = np.unique(triangles[own], return_inverse=True)
+    p, t, was = shape.improve(
+        points[old], new.reshape(-1, 3).astype("i4"), detail * (0.5 if attempt % 2 else 0.7), 3
+    )
+    number = np.where(was >= 0, old[was], np.arange(len(p)) + len(points))
+    return _used(np.concatenate([points, p]), np.concatenate([triangles[~own], number[t].astype("i4")]))
 
 
 @dataclass(eq=False)
 class SurfaceMesh:
-    """A closed triangle mesh. Every point has a normal, the vessel radius and the number of its vessel."""
+    """A closed triangle mesh that does not cross itself, see :meth:`check`.
+
+    Every point has a normal, the vessel radius and the number of its vessel.
+    """
 
     points: np.ndarray
     normals: np.ndarray
@@ -106,6 +172,35 @@ class SurfaceMesh:
     def area(self) -> float:
         a, b, c = (self.points[self.triangles[:, k]].astype(float) for k in range(3))
         return float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() / 2)
+
+    def check(self) -> dict:
+        """Whether a simulation or a 3D printer can use the mesh.
+
+        ``ok`` is True when all of these are 0: ``open_edges``, edges that do not have exactly two triangles, with
+        opposite directions; ``crossings``, triangles that pass through each other; and ``empty``, triangles without area.
+        ``parts`` and ``loops`` count the separate pieces of the surface and the loops that the vessels form. They can differ
+        a little from those of the graph, for example because a loop smaller than the vessels around it closes up.
+        """
+        t, n = self.triangles.astype(np.int64), len(self.points)
+        if not len(t):
+            return dict(ok=True, open_edges=0, crossings=0, empty=0, parts=0, loops=0)
+        a = np.concatenate([t[:, 0], t[:, 1], t[:, 2]])
+        b = np.concatenate([t[:, 1], t[:, 2], t[:, 0]])
+        there, back = np.sort(a * n + b), np.sort(b * n + a)
+        edges, uses = np.unique(np.minimum(a, b) * n + np.maximum(a, b), return_counts=True)
+        paired = np.array_equal(there, back)
+        wrong = int((uses != 2).sum()) or (0 if paired else int((there != back).sum()))
+        p = self.points[t].astype(float)
+        area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
+        links = coo_matrix((np.ones(len(a), "i1"), (a, b)), shape=(n, n))
+        used = np.unique(t)
+        parts = len(np.unique(connected_components(links, directed=False)[1][used]))
+        crossings = len(core.crossings(self.points.astype("f4"), self.triangles.astype("i4")))
+        empty = int((area == 0).sum())
+        loops = parts - (len(used) - len(edges) + len(t)) // 2
+        return dict(
+            ok=not (wrong or crossings or empty), open_edges=wrong, crossings=crossings, empty=empty, parts=parts, loops=loops,
+        )  # fmt: skip
 
     def colours(self) -> np.ndarray:
         """Red, green and blue of each point, by radius."""

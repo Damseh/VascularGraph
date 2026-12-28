@@ -387,8 +387,9 @@ surface(*, smooth=1.0, fillet=0.8, detail=0.6)
 The vessel walls as one closed triangle mesh, for 3D programs, printing and simulation.
 
 Returns a `SurfaceMesh`. `smooth` is the amount for `smooth`, `fillet` rounds
-the corners where vessels branch, as a share of the vessel radius, and a smaller `detail` gives more
-triangles.
+the corners where vessels branch, as a share of the vessel radius, and `detail` is the side of
+the triangles as a share of the vessel radius: a smaller one gives more triangles, and above 1.1 nothing
+changes. Vessels that pass close by without a branch point stay separate.
 
 ### VesselGraph.summary
 
@@ -524,12 +525,27 @@ repository. Keep both in one folder.
 SurfaceMesh(points, normals, triangles, radii, vessel, unit='voxel')
 ```
 
-A closed triangle mesh. Every point has a normal, the vessel radius and the number of its vessel.
+A closed triangle mesh that does not cross itself, see `check`.
+
+Every point has a normal, the vessel radius and the number of its vessel.
 
 | Property | Meaning |
 |---|---|
 | `volume` | Volume inside the mesh |
 | `area` | Area of the mesh |
+
+### SurfaceMesh.check
+
+```python
+check()
+```
+
+Whether a simulation or a 3D printer can use the mesh.
+
+`ok` is True when all of these are 0: `open_edges`, edges that do not have exactly two triangles, with
+opposite directions; `crossings`, triangles that pass through each other; and `empty`, triangles without area.
+`parts` and `loops` count the separate pieces of the surface and the loops that the vessels form. They can differ
+a little from those of the graph, for example because a loop smaller than the vessels around it closes up.
 
 ### SurfaceMesh.colours
 

@@ -206,7 +206,7 @@ ends keep their places.
 
 The surface follows a smoothed centreline and a smoothed radius with round cross-sections, and has fillets where vessels
 branch. `graph.surface(smooth=2)` is smoother and `smooth=0` keeps the measured lines and radii. Measure on the graph, not
-on the surface.
+on the surface. The mesh is made for simulation too: `walls.check()` shows that it is closed and that no triangles cross.
 
 ## Starting from a raw image
 

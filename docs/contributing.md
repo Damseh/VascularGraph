@@ -37,7 +37,8 @@ GitHub runs the tests on Linux, Mac and Windows for every pull request.
 
 The C++ files follow the [steps of the method](method.md): `volume.hpp` reads blocks, `startgraph.hpp` makes the starting graph,
 `solver.hpp` and `graph.hpp` contract and refine it, `recentre.hpp` and `detail.hpp` hold the last steps, `blocks.hpp` runs them block
-by block, and `surface.hpp` makes the smooth walls.
+by block, `surface.hpp` makes the smooth walls, and `remesh.hpp`
+and `crossings.hpp` make their triangles even and keep them from crossing.
 
 ## Add a file type
 

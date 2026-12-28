@@ -4,6 +4,7 @@ import base64
 import gzip
 import http.client
 import io
+import itertools
 import json
 import os
 import re
@@ -202,11 +203,9 @@ def test_drawing_holds_every_link(graph):
 
 def test_walls_arrive_in_tiles(graph):
     d = measure.drawing(graph, measure.vessels(graph), 1.0)
-    corners = 0
     for t in range(len(d["tiles"])):
         m = measure.tile_mesh(d, t, 0.8)
         points, triangles = np.frombuffer(m, "<u4", 2)
-        corners += triangles
         assert len(m) == 24 + 16 * points + 12 * triangles
         if triangles:
             low, size = np.frombuffer(m, "<f4", 3, 8), np.frombuffer(m, "<f4", 1, 20)
@@ -214,7 +213,22 @@ def test_walls_arrive_in_tiles(graph):
             assert np.frombuffer(m, "<u4", 3 * triangles, 24 + 16 * points).max() < points
             near = np.abs(at[:, None] - graph.positions[None]).max(2).min(1)
             assert near.max() < graph.radii.max() + 3
-    assert corners == len(graph.surface(detail=0.8).triangles)
+
+
+def test_tiles_fit_together_at_any_detail(graph):
+    # the browser draws near tiles finer than far ones, and no slit may show between them
+    d = measure.drawing(graph, measure.vessels(graph), 1.0)
+    side, uses = d["cells"], {}
+    details = itertools.cycle([0.3, 0.8, 2.0])
+    for low in d["tiles"]:
+        low = [v * side for v in low]
+        m = d["shape"].mesh(low, [v + side for v in low], next(details))
+        t = m["triangles"]
+        place = [p.tobytes() for p in m["points"] + 0.0]
+        for a, b in np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]).tolist():
+            uses[place[a], place[b]] = uses.get((place[a], place[b]), 0) + 1
+    assert len(uses) > 1000
+    assert all(n == 1 and uses.get((b, a)) == 1 for (a, b), n in uses.items())
 
 
 # ---- the whole way
