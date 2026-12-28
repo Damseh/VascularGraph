@@ -15,7 +15,7 @@ parts work together.
 - **All steps in one call:** [`process`](#process), [`process_folder`](#process_folder), [`Result`](#result)
 - **Find the vessels:** [`segment`](#segment), [`MODELS`](#models), [`download_weights`](#download_weights), [`read_mask`](#read_mask), [`apply_mask`](#apply_mask)
 - **Make the graph:** [`extract`](#extract), [`Settings`](#settings)
-- **The graph:** [`VesselGraph`](#vesselgraph), [`load`](#load), [`compare`](#compare)
+- **The graph:** [`VesselGraph`](#vesselgraph), [`load`](#load), [`compare`](#compare), [`diadem`](#diadem)
 - **Surfaces:** [`SurfaceMesh`](#surfacemesh)
 - **The browser interface:** [`view`](#view)
 - **Try it out:** [`check`](#check), [`sample`](#sample), [`sample_mask`](#sample_mask), [`SAMPLES`](#samples), [`synthetic_vessels`](#synthetic_vessels)
@@ -456,7 +456,9 @@ Write the graph. The ending sets the format, and the files written are returned.
 load(path)
 ```
 
-Read a graph written by `VesselGraph.save` as `.npz` or `.json`.
+Read a graph written by `VesselGraph.save` as `.npz` or `.json`, or a tree from an `.swc` file.
+
+Other programs write `.swc` too. Its lengths are taken as micrometres, unless VascGraph wrote another unit.
 
 ## compare
 
@@ -466,9 +468,12 @@ compare(graph, truth, *, tolerance=None)
 
 Compare a graph with a known one of the same volume, such as one made from a hand-drawn vessel map.
 
+The result has the measures of the VascGraph paper (IEEE TMI 2021) next to simple shares. All are taken along
+the centrelines, so the number and the spacing of the nodes do not matter.
+
 | Parameter | Meaning |
 |---|---|
-| `tolerance` | Largest distance, in the unit of the graphs, at which two places count as the same. Default: the vessel radius in `truth` at that place, and at least 2 voxels. |
+| `tolerance` | Largest distance, in the unit of the graphs, at which two places count as the same. It is also the sigma of NetMets. Default: the vessel radius in `truth` at that place, and at least 2 voxels. |
 
 **Returns:** A dict. All shares are between 0 and 1.
 
@@ -477,8 +482,41 @@ Compare a graph with a known one of the same volume, such as one made from a han
 - `f1`: the two in one number
 - `distance`: mean distance between the centrelines, where they agree
 - `radius_error`: mean difference of the radii there, as a share of the true radius (nan without radii)
+- `radius_rmse`: root mean square difference of the radii there, in the unit of the graphs
 - `junction_precision`: share of the branch points of `graph` that are in `truth`
 - `junction_recall`: share of the branch points of `truth` that `graph` found
+- `gfnr`: geometric false negative rate: how far `truth` is from `graph`, 0 is best
+- `gfpr`: geometric false positive rate: how far `graph` is from `truth`, 0 is best
+- `cfnr`: share of the vessels of `truth` whose connection is missing in `graph`
+- `cfpr`: share of the vessels of `graph` whose connection is not in `truth`
+
+The last four are those of NetMets (Mayerich et al. 2012). `radius_error` is the mean absolute percentage
+error of the paper, as a share.
+
+## diadem
+
+```python
+diadem(graph, truth, *, root=None, tolerance=None, program=None)
+```
+
+The DIADEM score of a vessel tree against a known one: 1 is the best, 0 the worst.
+
+It asks for each branch point and end of `truth` whether `graph` has it at the same place and at the same
+path length from its ancestors. Points with more vessels behind them count more.
+
+The score is for trees. Of each graph, only the connected part at `root` counts, and its loops are opened
+with a minimum spanning tree, as in the VascGraph paper. A warning tells when that leaves anything out. Use
+`compare` for networks with loops.
+
+It is computed by the original program of Gillette et al. (2011), which needs Java and is not part of this
+package. `DiademMetric.jar` and `JSAP-2.1.jar` are in `legacy/VascGraph/GraphValidation` of the VascGraph
+repository. Keep both in one folder.
+
+| Parameter | Meaning |
+|---|---|
+| `root` | x, y, z of the place where the tree starts, in the unit of the graphs. Default: the thickest vessel end of `truth`. |
+| `tolerance` | Largest distance, in the unit of the graphs, at which two points count as the same. Default: the mean vessel radius of `truth`, and at least 2 voxels. |
+| `program` | Path of `DiademMetric.jar`. Default: the environment variable `VASCGRAPH_DIADEM`. |
 
 ## SurfaceMesh
 

@@ -13,7 +13,7 @@ GROUPS = {
     "All steps in one call": ["process", "process_folder", "Result"],
     "Find the vessels": ["segment", "MODELS", "download_weights", "read_mask", "apply_mask"],
     "Make the graph": ["extract", "Settings"],
-    "The graph": ["VesselGraph", "load", "compare"],
+    "The graph": ["VesselGraph", "load", "compare", "diadem"],
     "Surfaces": ["SurfaceMesh"],
     "The browser interface": ["view"],
     "Try it out": ["check", "sample", "sample_mask", "SAMPLES", "synthetic_vessels"],

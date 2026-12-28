@@ -183,7 +183,7 @@ A scan that fails does not stop the others, and finished scans are skipped when 
 `compare` scores a graph against a known one, for example one made from vessels marked by hand:
 
 ```python
-vascgraph.compare(graph, truth)   # precision, recall, distance, radius error, branch points
+vascgraph.compare(graph, truth)   # found, right, NetMets rates, distance, radius error, branch points
 ```
 
 ## Equal node spacing and smooth surfaces

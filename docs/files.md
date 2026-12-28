@@ -45,7 +45,7 @@ The browser interface and `process` also save a table with one row for each vess
 
 ## .npz and .json
 
-Both hold `positions`, `radii`, `edges`, `unit` and `info`. In the `.npz` file, `info` is text in JSON form.
+`vascgraph.load` reads these back, and also trees in `.swc` files from any program. Both hold `positions`, `radii`, `edges`, `unit` and `info`. In the `.npz` file, `info` is text in JSON form.
 
 ```python
 import json
