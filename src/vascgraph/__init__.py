@@ -15,6 +15,7 @@ from .compare import compare
 from .extraction import Settings, extract
 from .graph import VesselGraph, load
 from .io import ChoiceNeeded, Volume, read_volume, supported_formats
+from .masking import apply_mask, read_mask
 from .pipeline import Result, process, process_folder
 from .samples import SAMPLES, sample
 from .segmentation import MODELS, download_weights, save_volume, segment
@@ -36,6 +37,7 @@ __all__ = [
     "SurfaceMesh",
     "VesselGraph",
     "Volume",
+    "apply_mask",
     "check",
     "compare",
     "download_weights",
@@ -43,6 +45,7 @@ __all__ = [
     "load",
     "process",
     "process_folder",
+    "read_mask",
     "read_volume",
     "sample",
     "save_volume",

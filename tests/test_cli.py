@@ -55,6 +55,21 @@ def test_equal_nodes_and_surface(raw, tmp_path):
             main([raw, str(out), *bad])
 
 
+def test_mask(raw, tree, tmp_path, capsys):
+    mask, out = tmp_path / "half.raw", tmp_path / "g.npz"
+    half = np.zeros(tree[0].shape, "u1")
+    half[:, :, 48:] = 1
+    mask.write_bytes(half.tobytes())  # as large as the volume, so its size need not be given
+    args = [raw, str(out), "--size", "96,96,96"]
+    assert main([*args, "--mask", str(mask)]) == 0
+    assert vascgraph.load(out).positions[:, 0].min() > 46
+    before = mask.read_bytes()
+    assert main([*args, "--mask", str(tmp_path / "none.nii")]) == 1 and mask.read_bytes() == before
+    for bad in (["--mask-grow", "2"], ["--mask", str(mask), "--mask-grow", "-1"]):
+        with pytest.raises(SystemExit):
+            main([*args, *bad])
+
+
 def test_errors(raw, tmp_path, capsys):
     assert main([raw, str(tmp_path / "g.csv")]) == 1
     assert main([str(tmp_path / "none.nii"), str(tmp_path / "g.csv")]) == 1

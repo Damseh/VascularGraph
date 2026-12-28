@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from .io import Volume, check_spacing, read_volume
+from .masking import box, read_mask
 
 
 @dataclass(frozen=True)
@@ -281,12 +282,20 @@ def _fill(a, here, patch):
     return a
 
 
-def _predict(net, grid, patch, overlap, device, tick):
+def _plan(shape, patch, step, inside=None):
+    """The blocks as [(z, [(y, x), ...]), ...]. With a mask, blocks that lie outside it are left out."""
+    zs, ys, xs = (_starts(n, patch, step) for n in shape)
+    at = lambda s: slice(max(s, 0), s + patch)
+    return [
+        (z, [(y, x) for y in ys for x in xs if inside is None or inside[at(z), at(y), at(x)].any()])
+        for z in zs
+    ]
+
+
+def _predict(net, grid, patch, step, plan, device, tick):
     """Vessel probability (0..255) on the grid. Only as many slices as a block is deep are held as numbers."""
     torch = _torch()
     Z, Y, X = grid.shape
-    step = max(1, round(patch * (1 - overlap)))
-    zs, ys, xs = (_starts(n, patch, step) for n in grid.shape)
     out = np.empty(grid.shape, np.uint8)
     span = lambda s, n: (max(s, 0), min(s + patch, n))
     total = np.zeros((patch, Y, X), np.float32)
@@ -295,21 +304,21 @@ def _predict(net, grid, patch, overlap, device, tick):
     ramp = np.minimum(np.arange(1, patch + 1), np.arange(patch, 0, -1)) / max(1, patch - step + 1)
     ramp = ramp.clip(0, 1).astype(np.float32)
     weight = ramp[:, None, None] * ramp[:, None] * ramp
-    for k, z in enumerate(zs):
+    for k, (z, blocks) in enumerate(plan):
         z0, z1 = span(z, Z)
-        layer = grid.slices(z0, z1)
-        for y in ys:
-            for x in xs:
-                (y0, y1), (x0, x1) = span(y, Y), span(x, X)
-                here = np.s_[z0 - z : z1 - z, y0 - y : y1 - y, x0 - x : x1 - x]
-                block = _fill(layer[:, y0:y1, x0:x1], here, patch)
-                with torch.inference_mode():
-                    p = net(torch.from_numpy(block)[None, None].to(device))[0, 0].float().cpu().numpy()
-                total[: z1 - z0, y0:y1, x0:x1] += p[here] * weight[here]
-                count[: z1 - z0, y0:y1, x0:x1] += weight[here]
-                tick()
-        ready = (zs[k + 1] if k + 1 < len(zs) else z1) - z0  # slices that no later block touches
-        logit = total[:ready] / count[:ready]
+        layer = grid.slices(z0, z1) if blocks else None
+        for y, x in blocks:
+            (y0, y1), (x0, x1) = span(y, Y), span(x, X)
+            here = np.s_[z0 - z : z1 - z, y0 - y : y1 - y, x0 - x : x1 - x]
+            block = _fill(layer[:, y0:y1, x0:x1], here, patch)
+            with torch.inference_mode():
+                p = net(torch.from_numpy(block)[None, None].to(device))[0, 0].float().cpu().numpy()
+            total[: z1 - z0, y0:y1, x0:x1] += p[here] * weight[here]
+            count[: z1 - z0, y0:y1, x0:x1] += weight[here]
+            tick()
+        ready = (plan[k + 1][0] if k + 1 < len(plan) else z1) - z0  # slices that no later block touches
+        logit = np.full((ready, Y, X), -30, np.float32)  # no vessel where no block was needed
+        np.divide(total[:ready], count[:ready], out=logit, where=count[:ready] > 0)
         out[z0 : z0 + ready] = np.rint(255 / (1 + np.exp(-logit.clip(-30, 30)))).astype(np.uint8)
         for a in (total, count):
             a[: patch - ready] = a[ready:].copy()
@@ -317,13 +326,22 @@ def _predict(net, grid, patch, overlap, device, tick):
     return out
 
 
-def _range(data, vessels, clip):
-    """Brightness limits, from percentiles of up to a few million voxels."""
+def _range(data, vessels, clip, inside=None):
+    """Brightness limits, from percentiles of up to a few million voxels. With a mask, only those inside it count."""
+    if inside is not None:
+        part = box(inside)
+        data, inside = data[part], inside[part]
     skip = max(1, math.ceil((data.size / 4e6) ** (1 / 3)))
-    s = np.asarray(data[::skip, ::skip, ::skip]).astype(np.float32)
+    s = np.asarray(data[::skip, ::skip, ::skip])
+    if inside is not None:
+        chosen = inside[::skip, ::skip, ::skip]
+        s = s[chosen] if chosen.any() else np.asarray(data)[inside]
+    s = s.astype(np.float32)
     s = s[np.isfinite(s)]
     if not s.size or s.min() == s.max():
-        raise ValueError("the volume has the same value everywhere")
+        raise ValueError(
+            f"the volume has the same value everywhere{' inside the mask' if inside is not None else ''}"
+        )
     if len(np.unique(s[:: max(1, s.size // 100000)])) <= 2 and len(np.unique(s)) <= 2:
         warnings.warn(
             "this volume holds two values only, so it looks segmented already; extract() can use it as it is",
@@ -340,6 +358,8 @@ def _range(data, vessels, clip):
 def segment(
     volume,
     *,
+    mask=None,
+    mask_grow: float = 0,
     model: str = "vesselfm",
     spacing=None,
     unit: str | None = None,
@@ -360,6 +380,11 @@ def segment(
     ----------
     volume, spacing, unit
         As in :func:`extract`, but with image brightness instead of a vessel map.
+    mask, mask_grow
+        Keep only the vessels inside this mask, for example a brain mask that leaves out skull and scalp. It has the
+        same voxels as the volume, and values above 0 are inside. ``mask_grow`` moves its border outwards by a
+        distance in the unit of the spacing. The brightness limits come from the inside only, and blocks outside
+        are skipped. See :func:`read_mask`.
     model
         ``"vesselfm"`` or ``"vesselsim"``. See ``vascgraph.MODELS`` for their licences.
     vessels
@@ -412,7 +437,8 @@ def segment(
     if grid is not None and not (math.isfinite(grid) and grid > 0):
         raise ValueError(f"grid must be positive; got {grid}")
     side = float(grid or min(size))
-    limits = _range(volume.data, vessels, clip)
+    inside = None if mask is None else read_mask(mask, volume, grow=mask_grow, spacing=given)
+    limits = _range(volume.data, vessels, clip, inside)
 
     torch = _torch()
     if device is None:
@@ -422,7 +448,9 @@ def segment(
 
     grids = [_Grid(volume.data, size, side / s, *limits) for s in scales]
     step = max(1, round(m.patch * (1 - overlap)))
-    blocks = sum(math.prod(len(_starts(n, m.patch, step)) for n in g.shape) for g in grids)
+    kept = [None if inside is None else _on_grid(inside, size, side / s) for s in scales]
+    plans = [_plan(g.shape, m.patch, step, k) for g, k in zip(grids, kept)]
+    blocks = sum(len(row) for plan in plans for _, row in plan)
     done = 0
 
     def tick():
@@ -431,7 +459,7 @@ def segment(
         if progress:
             progress("segment", done, blocks)
 
-    maps = [_predict(net, g, m.patch, overlap, device, tick) for g in grids]
+    maps = [_predict(net, g, m.patch, step, plan, device, tick) for g, plan in zip(grids, plans)]
     shape = _Grid(volume.data, size, side, *limits).shape
     limit = threshold * 255
     if scales == (1.0,):
@@ -442,6 +470,8 @@ def segment(
         for z in range(0, shape[0], 32):
             top = min(z + 32, shape[0])
             found[z:top] = sum(_resized(v, p, z, top, shape) for v, p in zip(views, maps)) / len(maps) > limit
+    if inside is not None:
+        found &= kept[0] if scales == (1.0,) else _on_grid(inside, size, side)
     if min_size > 1:
         from scipy import ndimage
 
@@ -455,8 +485,17 @@ def segment(
         found.astype(np.uint8),
         (side,) * 3 if given else None,
         unit,
-        f"{volume.name}, segmented with {m.title}",
+        f"{volume.name}, segmented with {m.title}{'' if inside is None else ' inside a mask'}",
     )
+
+
+def _on_grid(inside, size, side):
+    """A mask on the working grid."""
+    grid = _Grid(inside, size, side, 0, 1)
+    out = np.empty(grid.shape, bool)
+    for z in range(0, len(out), 32):
+        out[z : z + 32] = grid.slices(z, z + 32) >= 0.5
+    return out
 
 
 def _resized(view, data, start, stop, shape):

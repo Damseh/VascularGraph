@@ -24,6 +24,18 @@
         <p id="spacing-note" class="note" hidden>This file does not state its voxel size. Enter it to get lengths and radii in real units.</p>
         <button id="spacing-apply" hidden>Apply voxel size</button>
       </form>
+      <div id="mask-panel" hidden>
+        <p id="mask-help" class="quiet">Skull or other tissue in the way? Add a mask, such as a brain mask, to keep only what is inside it.</p>
+        <div id="mask-add" class="row"><button id="mask-pick">Add a mask</button><button id="mask-browse">Browse disk for it</button></div>
+        <form id="mask-form" hidden>
+          <p id="mask-name"></p><p id="mask-part" class="quiet"></p>
+          <label for="mask-grow">Grow the mask by <span id="mask-unit" class="quiet"></span></label>
+          <div class="row"><input id="mask-grow" type="number" min="0" step="any" value="0" required><button id="mask-apply">Apply</button></div>
+          <p class="quiet">Vessels at the base of the brain can lie just outside a tight mask.</p>
+          <button type="button" id="mask-off">Remove the mask</button>
+        </form>
+        <input id="input-mask" type="file" multiple hidden>
+      </div>
     </div>
     <div id="drop">
       <p id="drop-text">Drop a raw volume, a vessel map or a saved graph here</p>

@@ -17,9 +17,9 @@ class Window:
         self._server = server
         self.address = server.address
 
-    def show(self, volume=None, graph=None):
-        """Show another volume, another graph, or both."""
-        self._server.session.show(volume, graph)
+    def show(self, volume=None, graph=None, mask=None, mask_grow=0):
+        """Show another volume, another graph, or both. With a mask, only what is inside it is kept."""
+        self._server.session.show(volume, graph, mask, mask_grow)
 
     @property
     def graph(self):
@@ -34,7 +34,16 @@ class Window:
         return f"Window({self.address})"
 
 
-def view(volume=None, graph=None, *, port: int = 0, browser: bool = True, host: str = "127.0.0.1") -> Window:
+def view(
+    volume=None,
+    graph=None,
+    *,
+    mask=None,
+    mask_grow: float = 0,
+    port: int = 0,
+    browser: bool = True,
+    host: str = "127.0.0.1",
+) -> Window:
     """Open the browser interface, with a volume, a graph or both when they are given.
 
     Parameters
@@ -43,6 +52,8 @@ def view(volume=None, graph=None, *, port: int = 0, browser: bool = True, host: 
         A path, a :class:`~vascgraph.Volume` or a NumPy array with axes z, y, x.
     graph
         A :class:`~vascgraph.VesselGraph`, or the path of a saved one.
+    mask, mask_grow
+        Keep only what is inside this mask, as in :func:`~vascgraph.segment`.
     port
         Port of the local server. 0 takes a free one.
     browser
@@ -57,7 +68,7 @@ def view(volume=None, graph=None, *, port: int = 0, browser: bool = True, host: 
     server.start()
     window = Window(server)
     if volume is not None or graph is not None:
-        window.show(volume, graph)
+        window.show(volume, graph, mask, mask_grow)
     if browser:
         webbrowser.open(server.address)
     return window
@@ -76,6 +87,7 @@ def main(argv=None) -> int:
 
     p = argparse.ArgumentParser(prog="vascgraph app", description="Open VascGraph in the web browser.")
     p.add_argument("file", nargs="?", help="a volume or a saved graph to open")
+    p.add_argument("--mask", metavar="FILE", help="show only what is inside this mask, such as a brain mask")
     p.add_argument("--port", type=int, default=0, help="port of the local server (default: a free one)")
     p.add_argument("--no-browser", action="store_true", help="print the address and do not open the browser")
     p.add_argument(
@@ -84,6 +96,8 @@ def main(argv=None) -> int:
         help="address to listen on; 0.0.0.0 inside a container (default: 127.0.0.1)",
     )
     a = p.parse_args(argv)
+    if a.mask and not a.file:
+        p.error("--mask needs a volume to open")
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, _stopped)  # "docker stop"
     window = None
@@ -94,7 +108,12 @@ def main(argv=None) -> int:
             print(f"vascgraph: cannot use port {a.port}: {e.strerror or e}", file=sys.stderr)
             return 1
         if a.file:
-            window._server.session.open(a.file)
+            session = window._server.session
+            session.open(a.file)
+            if a.mask:
+                session.wait()
+                if session.volume is not None:
+                    session.open_mask(a.mask)
         print(f"VascGraph is open at {window.address}\nPress Ctrl+C here to close it.", flush=True)
         if not a.no_browser:
             webbrowser.open(window.address)

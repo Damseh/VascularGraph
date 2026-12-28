@@ -87,6 +87,36 @@ def test_progress(simple):
     assert steps == [("segment", 1, 2), ("segment", 2, 2)]
 
 
+def test_mask_removes_what_is_outside(simple, make_tube):
+    vessel, scalp = np.zeros((60, 300, 300), bool), np.zeros((60, 300, 300), bool)
+    vessel[25:33, 40:48, 30:120] = True
+    scalp[:, 200:290, :] = True
+    scan = raw(vessel) + 4000 * scalp.astype("i2")  # much brighter than any vessel
+    mask = np.zeros(scan.shape, "u1")
+    mask[5:55, 20:100, 10:150] = 3
+    # without the mask, the scalp sets the brightness limits and the vessel is lost
+    assert not vascgraph.segment(scan).data[vessel].any()
+    everything = len(simple)
+    steps = []
+    found = vascgraph.segment(scan, mask=mask, progress=lambda *a: steps.append(a))
+    np.testing.assert_array_equal(found.data > 0, vessel)
+    assert len(simple) - everything == 4 < everything and steps[-1] == ("segment", 4, 4)
+    both = vascgraph.segment(scan, mask=mask, scales=(1, 0.5))
+    assert overlap(both.data, vessel) > 0.9 and not both.data[mask == 0].any()
+
+
+def test_mask_on_unequal_voxels(simple, make_tube):
+    t = make_tube(8, 64)
+    mask = np.zeros((16, 64, 64), "u1")
+    mask[:, :, :32] = 1
+    found = vascgraph.segment(raw(t[::4]), mask=mask, spacing=(0.5, 0.5, 2), min_size=0).data
+    assert (
+        found.shape == (61, 64, 64)
+        and not found[:, :, 32:].any()
+        and overlap(found[:, :, :32], t[:61, :, :32]) > 0.9
+    )
+
+
 def test_wrong_input(simple):
     x = raw(np.eye(20, dtype=bool)[None].repeat(20, 0))
     for bad in (
@@ -118,11 +148,19 @@ def test_save_volume(tmp_path):
 
 def test_command_line(simple, tree, tmp_path, capsys):
     v = vascgraph.Volume(raw(tree[0] > 0), (2, 2, 2), "um")
-    f, out, mask = (str(tmp_path / n) for n in ("raw.nii.gz", "g.csv", "mask.nii.gz"))
+    f, out, found = (str(tmp_path / n) for n in ("raw.nii.gz", "g.csv", "found.nii.gz"))
     vascgraph.save_volume(v, f)
-    assert main([f, out, "--segment", "vesselsim", "--mask", mask]) == 0
+    assert main([f, out, "--segment", "vesselsim", "--save-vessels", found]) == 0
     assert (tmp_path / "g_nodes.csv").read_text().startswith("id,x_um")
-    np.testing.assert_array_equal(vascgraph.read_volume(mask).data > 0, tree[0] > 0)
+    np.testing.assert_array_equal(vascgraph.read_volume(found).data > 0, tree[0] > 0)
+    half = np.zeros(tree[0].shape, "u1")
+    half[:, :, 48:] = 1
+    mask = str(vascgraph.save_volume(vascgraph.Volume(half, (2, 2, 2), "um"), tmp_path / "mask.nii"))
+    args = [f, out, "--segment", "vesselsim", "--mask", mask, "--save-vessels", found]
+    assert main(args) == 0
+    np.testing.assert_array_equal(vascgraph.read_volume(found).data > 0, (tree[0] > 0) & (half > 0))
+    assert main([*args, "--mask-grow", "20"]) == 0  # 10 voxels of side 2
+    assert np.flatnonzero(vascgraph.read_volume(found).data.any((0, 1)))[0] == 38
     with pytest.raises(SystemExit):
         main([f, out, "--dark"])
 

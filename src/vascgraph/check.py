@@ -114,7 +114,9 @@ def check(segment: bool = False, model: str = "vesselfm", *, quiet: bool = False
     except Exception as e:  # noqa: BLE001 - a broken PyTorch raises many kinds of errors
         missing = isinstance(e, ModuleNotFoundError) and e.name == "torch"
         why = "PyTorch is not installed" if missing else f"PyTorch does not start ({e})"
-        say(f"  note    {why}, so raw images cannot be segmented. Vessel maps work")
+        say(
+            f"  {'note  ' if missing else 'FAILED'}  {why}, so raw images cannot be segmented. Vessel maps work"
+        )
         good = good and missing
     if segment:
         attempt(f"vessels in a raw MR angiogram, with {model}", lambda: _segmented(model, expect))

@@ -64,13 +64,26 @@ def main(argv=None) -> int:
         "--block", type=int, default=100, help="block side in voxels; smaller needs less memory (default 100)"
     )
     p.add_argument("--margin", type=int, default=16, help="overlap around a block (default 16)")
+    p.add_argument(
+        "--mask",
+        metavar="FILE",
+        help="keep only what is inside this mask, such as a brain mask that leaves out the skull; "
+        "it has the same voxels as the volume, with values above 0 inside",
+    )
+    p.add_argument(
+        "--mask-grow",
+        type=float,
+        default=0,
+        metavar="N",
+        help="move the border of the mask outwards by N, in the unit of the voxel size",
+    )
     g = p.add_argument_group("raw images", 'find the vessels first; needs pip install "vascgraph[segment]"')
     g.add_argument(
         "--segment", choices=list(MODELS), help="the input is a raw image: segment it with this model"
     )
     g.add_argument("--dark", action="store_true", help="vessels are darker than their surroundings")
     g.add_argument("--probability", type=float, default=0.5, help="lower finds more vessels (default 0.5)")
-    g.add_argument("--mask", help="also save the segmentation, as .nii or .nii.gz")
+    g.add_argument("--save-vessels", metavar="FILE", help="also save the vessel map, as .nii or .nii.gz")
     p.add_argument(
         "--node-spacing",
         type=float,
@@ -88,10 +101,14 @@ def main(argv=None) -> int:
 
     if a.segment and (a.threshold or a.grid):
         p.error("--threshold and --grid are for segmented input; use --probability with --segment")
-    if not a.segment and (a.dark or a.mask or a.probability != 0.5):
-        p.error("--dark, --mask and --probability need --segment")
-    if a.mask and not a.mask.lower().endswith((".nii", ".nii.gz")):
-        p.error("--mask must end in .nii or .nii.gz")
+    if not a.segment and (a.dark or a.save_vessels or a.probability != 0.5):
+        p.error("--dark, --save-vessels and --probability need --segment")
+    if a.save_vessels and not a.save_vessels.lower().endswith((".nii", ".nii.gz")):
+        p.error("--save-vessels must end in .nii or .nii.gz")
+    if not 0 <= a.mask_grow < float("inf"):
+        p.error("--mask-grow must be 0 or more")
+    if a.mask_grow and not a.mask:
+        p.error("--mask-grow needs --mask")
 
     if a.node_spacing is not None and not 0 < a.node_spacing < float("inf"):
         p.error("--node-spacing must be above zero")
@@ -111,18 +128,18 @@ def main(argv=None) -> int:
             )  # fmt: skip
             if not a.quiet:
                 print(volume, file=sys.stderr)
-            spacing, unit = a.spacing, a.unit
+            spacing, unit, mask = a.spacing, a.unit, dict(mask=a.mask, mask_grow=a.mask_grow)
             if a.segment:
                 volume = segment(
                     volume, model=a.segment, spacing=spacing, unit=unit, threshold=a.probability,
-                    vessels="dark" if a.dark else "bright", progress=progress if live else None,
+                    vessels="dark" if a.dark else "bright", progress=progress if live else None, **mask,
                 )  # fmt: skip
-                spacing = unit = None  # the segmentation carries them
-                if a.mask:
-                    save_volume(volume, a.mask)
+                spacing, unit, mask = None, None, {}  # the segmentation carries them
+                if a.save_vessels:
+                    save_volume(volume, a.save_vessels)
             graph = extract(
                 volume, spacing=spacing, unit=unit, threshold=a.threshold, grid=a.grid, accuracy=not a.basic,
-                block=a.block, margin=a.margin, threads=a.threads, progress=progress if live else None,
+                block=a.block, margin=a.margin, threads=a.threads, progress=progress if live else None, **mask,
             )  # fmt: skip
         if live:
             print("\r" + " " * 20 + "\r", end="", file=sys.stderr)

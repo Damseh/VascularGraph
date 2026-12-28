@@ -13,6 +13,7 @@ import numpy as np
 from ._engine import core
 from .graph import VesselGraph
 from .io import _TYPES, Volume, _unit, check_spacing, read_volume
+from .masking import read_mask
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,8 @@ class Settings:
 def extract(
     volume,
     *,
+    mask=None,
+    mask_grow: float = 0,
     spacing=None,
     unit: str | None = None,
     threshold: float = 0,
@@ -62,6 +65,8 @@ def extract(
         Voxel size along x, y, z. Replaces the spacing in the file. Without either, voxels are cubes of side 1.
     unit
         Name of the length unit, for the output.
+    mask, mask_grow
+        Keep only what is inside this mask, as in :func:`segment`. Not needed when ``segment`` had the mask already.
     threshold
         Voxels above this value are vessel.
     grid
@@ -104,6 +109,11 @@ def extract(
     contraction, free_steps, area, size = (settings or Settings())._values()
 
     data, offset = volume.data, 0
+    if mask is not None:
+        if data.dtype.kind not in "buif":
+            raise TypeError(f"voxels of type {data.dtype} are not supported")
+        data = (data > threshold) & read_mask(mask, volume, grow=mask_grow, spacing=spacing)
+        threshold = 0
     dtype = data.dtype
     if dtype.kind == "b":
         dtype = np.dtype("u1")
@@ -116,7 +126,7 @@ def extract(
             dtype = data.dtype
         else:
             raise TypeError(f"voxels of type {dtype} are not supported")
-    if volume._file:
+    if volume._file and mask is None:
         source, offset = volume._file
     else:
         source = np.ascontiguousarray(data).reshape(-1).view(np.uint8)

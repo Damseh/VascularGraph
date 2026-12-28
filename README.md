@@ -214,7 +214,7 @@ vascgraph.save_volume(vessels, "vessels.nii.gz")   # to check it in an image vie
 ```
 
 ```
-vascgraph raw.nii.gz graph.csv --segment vesselfm --mask vessels.nii.gz
+vascgraph raw.nii.gz graph.csv --segment vesselfm --save-vessels vessels.nii.gz
 ```
 
 This needs PyTorch, from the `[segment]` extra or the Docker image. A graphics card is used when there is one. The
@@ -237,8 +237,34 @@ This step uses published models by other groups. It is not part of the VascGraph
 | `min_size=200` | Separate pieces smaller than this many voxels are removed. |
 
 Always look at the segmentation before you trust the graph. On a scan of a whole head, scalp and other tissue
-outside the brain is often taken for vessel, so cut out or mask the brain first. CT is the hardest case, because
+outside the brain is often taken for vessel, so use a brain mask, as described next. CT is the hardest case, because
 bone looks like vessel too: do not use either model on a whole-head CT without checking it closely.
+
+## Removing the skull with a mask
+
+If you have a mask of the brain, or of any other part you want, only what is inside it is used:
+
+```python
+vessels = vascgraph.segment("angio.nii.gz", model="vesselsim", mask="brain.nii.gz", mask_grow=3)
+graph = vascgraph.extract(vessels)
+
+scan = vascgraph.apply_mask("angio.nii.gz", "brain.nii.gz")   # the scan without the skull
+vascgraph.save_volume(scan, "angio_brain.nii.gz")
+```
+
+```
+vascgraph angio.nii.gz graph.csv --segment vesselsim --mask brain.nii.gz --mask-grow 3
+```
+
+In the browser, open the scan and press **Add a mask**. The skull disappears from the view, and **Make graph** uses the rest.
+
+- **The mask** can be any file that VascGraph opens. It must have the same voxels as the scan. Every value above 0 is
+  inside. You get a warning when NIfTI or MetaImage files say that the two lie in different places.
+- **`mask_grow`** moves the border of the mask outwards, here by 3 mm. The arteries at the base of the brain lie at its border,
+  and a tight mask can cut them. Arteries of the neck, face and scalp are outside a brain mask and are left out.
+- **A segmented volume** works too: `vascgraph.extract("vessels.nii.gz", mask="brain.nii.gz")`.
+- **Give `segment` the whole scan** and the mask, not a scan whose skull is already cut away: the cut edge can look like a vessel.
+- VascGraph does not make the mask. [SynthStrip](https://w3id.org/synthstrip) makes one from an MR angiogram.
 
 ## Input
 

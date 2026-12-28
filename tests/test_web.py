@@ -306,6 +306,80 @@ def test_raw_image_goes_through_segmentation(page, tree, tmp_path, monkeypatch):
     assert struct.unpack_from("<f", head, 324)[0] == 10  # the crop keeps its place
 
 
+def test_mask(page, tree, tmp_path, monkeypatch):
+    f, m = tmp_path / "scan.npy", tmp_path / "brain.raw"
+    scan = (tree[0] * 100 + np.random.default_rng(0).normal(50, 5, tree[0].shape)).astype("f4")
+    np.save(f, scan)
+    half = np.zeros(scan.shape, "u1")
+    half[:, :, 48:] = 1
+    m.write_bytes(half.tobytes())
+    assert page.ask("POST", "/api/mask", dict(path=str(m)))[0].status == 400  # no volume yet
+    asked = []
+
+    def segment(volume, *, spacing, unit, progress, mask=None, **how):
+        asked.append(mask)
+        keep = True if mask is None else mask
+        return vascgraph.Volume(((volume.data > 100) & keep).astype("u1"), spacing, unit, volume.name)
+
+    monkeypatch.setattr("vascgraph.segmentation.segment", segment)
+    page.post("/api/open", dict(path=str(f)))
+    first = page.wait()
+    page.post("/api/mask", dict(path=str(m)))
+    s = page.wait()
+    assert (
+        s["error"] is None
+        and s["source"]["mask"]["name"] == "brain.raw"
+        and s["source"]["mask"]["part"] == 0.5
+    )
+    assert s["layers"]["raw"] != first["layers"]["raw"] and s["source"]["kind"] == "raw"
+    _, plane = page.ask("GET", f"/api/slice/{s['layers']['raw']}?axis=z&index=40")
+    plane = np.frombuffer(plane, "u1").reshape(96, 96)
+    assert not plane[:, :48].any() and plane[:, 48:].any()
+
+    page.post("/api/run", dict(kind="raw", crop=[[40, 96], [0, 96], [0, 96]]))
+    assert page.wait()["error"] is None
+    assert asked[0].shape == (96, 96, 56) and page.server.session.graph.positions[:, 0].min() > 46
+    held = share.method(page.server.session)
+    assert "brain.raw" in held and "inside = vascgraph.read_mask(mask, volume" in held
+    code = held.split("The same in Python:")[1]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(vascgraph, "segment", lambda v, unit, spacing, mask, **k: segment(
+        vascgraph.Volume(v), spacing=spacing, unit=unit, progress=None, mask=mask))  # fmt: skip
+    names = dict(vascgraph=vascgraph)
+    exec(code, names)  # noqa: S102
+    assert names["graph"].n_nodes == page.server.session.graph.n_nodes
+
+    page.post("/api/mask", dict(grow=5))
+    s = page.wait()
+    assert s["source"]["mask"]["part"] == pytest.approx(53 / 96) and s["graph"] is None
+    page.post("/api/spacing", dict(spacing=[0.5, 0.5, 0.5], unit="mm"))
+    s = page.wait()
+    assert s["error"] is None and s["source"]["mask"]["part"] == pytest.approx(58 / 96)
+    page.post("/api/run", dict(kind="raw", crop=[[0, 20], [0, 96], [0, 96]]))
+    assert "outside the mask" in page.wait()["error"]
+    assert page.ask("POST", "/api/mask", dict(grow=-1))[0].status == 400
+    small = tmp_path / "small.npy"
+    np.save(small, half[:50])
+    page.post("/api/mask", dict(path=str(small)))
+    s = page.wait()
+    assert "96 x 96 x 50" in s["error"] and s["source"]["mask"]["name"] == "brain.raw"  # the first mask stays
+    page.post("/api/mask")
+    s = page.wait()
+    assert "mask" not in s["source"] and s["source"]["spacing"] == [0.5, 0.5, 0.5]
+    assert page.ask("POST", "/api/mask", dict(grow=1))[0].status == 400
+
+
+def test_mask_from_python(tree):
+    half = np.zeros(tree[0].shape, bool)
+    half[:, :, 48:] = True
+    w = vascgraph.view(tree[0], mask=half, mask_grow=2, browser=False)
+    try:
+        w._server.session.wait()
+        assert w._server.session.error is None and w._server.session.source["mask"]["grow"] == 2
+    finally:
+        w.close()
+
+
 def test_share_and_save_everything(page, tree_file):
     page.post("/api/open", dict(path=str(tree_file)))
     page.wait()

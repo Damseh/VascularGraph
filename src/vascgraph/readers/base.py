@@ -43,6 +43,7 @@ class Volume:
     unit: str = "voxel"
     name: str = "array"
     _file: tuple[str, int] | None = None  # path and first byte, when data is a whole uncompressed file
+    _place: np.ndarray | None = None  # 4 x 4, from voxel x, y, z to the place in the body, when it is known
 
     def __post_init__(self):
         if self.data.ndim != 3:

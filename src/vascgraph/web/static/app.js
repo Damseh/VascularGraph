@@ -7,7 +7,7 @@ const $ = id => document.getElementById(id);
 const chosen = name => document.querySelector(`input[name="${name}"]:checked`)?.value;
 const choose = (name, value) => { const e = document.querySelector(`input[name="${name}"][value="${value}"]`); if (e) e.checked = true };
 const STAGES = { download: 'Downloading the model', segment: 'Finding vessels', loading: 'Reading the volume' };
-let about = {}, state = {}, layers = {}, graph = null, lastOpen = null, started = 0, stage = '', crop = [0, 0, 0, 1, 1, 1], seen = { raw: null, map: null, graph: null };
+let about = {}, state = {}, layers = {}, graph = null, lastOpen = null, again = null, started = 0, stage = '', crop = [0, 0, 0, 1, 1, 1], seen = { raw: null, map: null, graph: null };
 
 async function ask(path, body) {
   if (shared) return answer(path, body);
@@ -73,7 +73,7 @@ async function follow(now) {
   } else stage = '';
   show('work', !!busy);
   kindChanged();
-  for (const id of ['pick-file', 'pick-folder', 'browse', 'sample', 'spacing-apply', 'nodes-every', 'smooth', 'share-open', 'save-all']) $(id).disabled = !!busy;
+  for (const id of ['pick-file', 'pick-folder', 'browse', 'sample', 'spacing-apply', 'mask-pick', 'mask-browse', 'mask-apply', 'mask-off', 'nodes-every', 'smooth', 'share-open', 'save-all']) $(id).disabled = !!busy;
   if (now.error !== before.error || busy !== before.busy && !busy) fail(now.error);
   if (JSON.stringify(now.notes) !== JSON.stringify(before.notes)) $('notes').replaceChildren(...now.notes.map(t => { const p = document.createElement('p'); p.className = 'note'; p.textContent = t; return p }));
   if (now.choice && JSON.stringify(now.choice) !== JSON.stringify(before.choice)) askChoice(now.choice);
@@ -130,12 +130,14 @@ function showSource(s) {
   if (!s.size) return;
   s.spacing.forEach((v, k) => { $(['sx', 'sy', 'sz'][k]).value = +v.toPrecision(6) });
   $('unit').value = s.unit; show('spacing-note', !s.spacing_known && s.unit === 'voxel'); show('spacing-apply', false);
+  show('mask-panel', true); show('mask-help', !s.mask); show('mask-add', !s.mask); show('mask-form', !!s.mask);
+  if (s.mask) { $('mask-name').textContent = `Mask: ${s.mask.name}`; $('mask-grow').value = s.mask.grow; $('mask-unit').textContent = unitName(s.unit); $('mask-part').textContent = `Keeps ${number(+(s.mask.part * 100).toPrecision(2))}% of the volume.` }
   choose('kind', s.kind); $('threshold').value = 0; kindChanged();
 }
 for (const id of ['sx', 'sy', 'sz', 'unit']) $(id).oninput = () => show('spacing-apply', true);
 $('spacing-form').onsubmit = e => { e.preventDefault(); order('api/spacing', { spacing: ['sx', 'sy', 'sz'].map(id => +$(id).value), unit: $('unit').value || 'unit' }) };
 
-async function upload(list) { // [[name, File]]
+async function upload(list, then = open) { // [[name, File]]
   if (!list.length || state.busy) return;
   fail('');
   const batch = crypto.getRandomValues(new Uint32Array(2)).join(''), total = list.reduce((n, [, f]) => n + f.size, 0);
@@ -153,10 +155,16 @@ async function upload(list) { // [[name, File]]
       });
       before += file.size; if (stopped) throw new Error('Stopped.');
     }
-    $('stop').onclick = stop; await open({ batch });
+    $('stop').onclick = stop; await then({ batch });
   } catch (e) { $('stop').onclick = stop; show('work', false); await poll(); fail(e.message) }
 }
-const open = what => { lastOpen = what; return order('api/open', what) };
+const open = what => { lastOpen = what; again = open; return order('api/open', what) };
+const openMask = what => { lastOpen = what; again = openMask; return order('api/mask', what) };
+$('mask-pick').onclick = () => $('input-mask').click();
+$('input-mask').onchange = e => { const list = [...e.target.files].map(f => [f.name, f]); e.target.value = ''; upload(list, openMask) };
+$('mask-browse').onclick = () => browse(openMask);
+$('mask-form').onsubmit = e => { e.preventDefault(); order('api/mask', { grow: +$('mask-grow').value }) };
+$('mask-off').onclick = () => order('api/mask');
 $('pick-file').onclick = () => $('input-file').click();
 $('pick-folder').onclick = () => $('input-folder').click();
 for (const id of ['input-file', 'input-folder']) $(id).onchange = e => { const list = [...e.target.files].map(f => [f.webkitRelativePath || f.name, f]); e.target.value = ''; upload(list) };
@@ -178,24 +186,25 @@ addEventListener('dragleave', () => { if (--over <= 0) { over = 0; document.body
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', async e => { e.preventDefault(); over = 0; document.body.classList.remove('dragging'); try { await upload(await dropped(e.dataTransfer.items)) } catch (x) { fail(x.message) } });
 
-let here = null;
+let here = null, chosenFile = null; // what to do with the file that is picked
 async function list(path) {
   try { here = await get(`api/list${path ? `?path=${encodeURIComponent(path)}` : ''}`) } catch (e) { fail(e.message); return }
   $('files-path').value = here.path;
   const join = name => here.path.endsWith(here.separator) ? here.path + name : here.path + here.separator + name;
   const row = (text, more, act) => { const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('span'); b.type = 'button'; b.textContent = text; s.textContent = more; b.append(s); b.onclick = act; li.append(b); return li };
-  const pick = path => { $('files').close(); open({ path }) };
+  const pick = path => { $('files').close(); chosenFile({ path }) };
   $('files-list').replaceChildren(...here.up ? [row('Up one folder', '', () => list(here.up))] : [], ...here.folders.map(f => row(`${f.name}${here.separator}`, f.open ? 'volume' : 'folder', () => f.open ? pick(join(f.name)) : list(join(f.name)))), ...here.files.map(f => row(f.name, size(f.bytes), () => pick(join(f.name)))));
   $('files-list').scrollTop = 0;
 }
-$('browse').onclick = async () => { await list(here?.path); $('files').showModal() };
+const browse = async then => { chosenFile = then; await list(here?.path); $('files').showModal() };
+$('browse').onclick = () => browse(open);
 $('files').onsubmit = e => {
   const what = e.submitter?.value, path = $('files-path').value.trim();
   if (what === 'cancel') return;
-  if (what === 'folder') { open({ path: here.path }); return }
+  if (what === 'folder') { chosenFile({ path: here.path }); return }
   e.preventDefault();
   if (path === here.path) return;
-  if (here.files.some(f => path.endsWith(here.separator + f.name)) || /\.\w+$/.test(path)) { $('files').close(); open({ path }) } else list(path);
+  if (here.files.some(f => path.endsWith(here.separator + f.name)) || /\.\w+$/.test(path)) { $('files').close(); chosenFile({ path }) } else list(path);
 };
 
 function askChoice({ option, choices }) {
@@ -216,7 +225,7 @@ function askChoice({ option, choices }) {
   $('ask').onsubmit = e => {
     if (e.submitter?.value !== 'ok') return;
     const more = option === 'raw' ? { shape: ['raw-x', 'raw-y', 'raw-z'].map(id => +$(id).value), dtype: $('raw-type').value } : { [option]: $('ask-which').value === 'z' ? 'z' : +$('ask-which').value };
-    open({ ...lastOpen, ...more });
+    again({ ...lastOpen, ...more });
   };
   $('ask').showModal();
 }

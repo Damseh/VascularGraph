@@ -291,8 +291,8 @@ class _Handler(BaseHTTPRequestHandler):
             raise
         self._json({})
 
-    def _open(self, rest, query):
-        order = self._body()
+    def _what(self, order):
+        """The path and the reading options in an order to open something."""
         options = {
             k: order[k]
             for k in ("channel", "time", "image", "level", "shape", "dtype")
@@ -306,7 +306,23 @@ class _Handler(BaseHTTPRequestHandler):
             path = uploaded(folder)
         else:
             path = order["path"]
+        return path, options
+
+    def _open(self, rest, query):
+        path, options = self._what(self._body())
         self.server.session.open(path, **options)
+        self._json({})
+
+    def _mask(self, rest, query):
+        """Open a mask, change how far it grows, or with nothing in the order take it away."""
+        order, session = self._body(), self.server.session
+        if "batch" in order or "path" in order:
+            path, options = self._what(order)
+            session.open_mask(path, order.get("grow"), **options)
+        elif "grow" in order:
+            session.grow_mask(order["grow"])
+        else:
+            session.drop_mask()
         self._json({})
 
     def _sample(self, rest, query):
@@ -365,6 +381,7 @@ _POST = {
     "/api/bricks/": _Handler._bricks,
     "/api/upload": _Handler._upload,
     "/api/open": _Handler._open,
+    "/api/mask": _Handler._mask,
     "/api/sample": _Handler._sample,
     "/api/spacing": _Handler._respace,
     "/api/run": _Handler._run,

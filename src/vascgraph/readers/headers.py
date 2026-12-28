@@ -67,6 +67,8 @@ def nifti(path, want) -> Volume:
     offset += (c * times + t) * math.prod(size[:3]) * dtype.itemsize
     packed = voxels.name.lower().endswith(".gz")
     v = open_data(voxels, 0, packed, dtype, size[:3], spacing, unit, path.name, inner=offset)
+    if magic[:1] == b"n":
+        v._place = _nifti_place(header)
     # the file may keep value * slope + zero; Analyze has other fields in this place
     if (
         magic[:1] == b"n"
@@ -78,8 +80,27 @@ def nifti(path, want) -> Volume:
         out = np.empty(v.data.shape, np.float32)
         for k, plane in enumerate(v.data):
             out[k] = plane * np.float64(slope) + zero
-        return Volume(out, v.spacing, v.unit, v.name)
+        return Volume(out, v.spacing, v.unit, v.name, _place=v._place)
     return v
+
+
+def _stated(place):
+    """A place in the body, or None for the plain one that programs write when they know no better."""
+    plain = np.diag(np.abs(np.diag(place)))
+    return place if np.isfinite(place).all() and not np.allclose(place, plain, atol=1e-6) else None
+
+
+def _nifti_place(path):
+    import nibabel
+
+    try:
+        h = nibabel.load(path).header
+        for place, code in (h.get_sform(coded=True), h.get_qform(coded=True)):
+            if code:
+                return _stated(place)
+    except Exception:  # noqa: BLE001, S110 - only a check of masks uses it, so a header that nibabel refuses still opens
+        pass
+    return None
 
 
 def freesurfer(path, want) -> Volume:
@@ -201,7 +222,25 @@ def metaimage(path, want) -> Volume:
             raise FileNotFoundError(f"{path.name} points to {data}, which is missing")
         if k.get("HeaderSize") == "-1":
             offset = file.stat().st_size - math.prod(size) * dtype.itemsize
-    return open_data(file, offset, yes("CompressedData"), dtype, size, spacing, "mm", path.name)
+    v = open_data(file, offset, yes("CompressedData"), dtype, size, spacing, "mm", path.name)
+    v._place = _meta_place(k, spacing)
+    return v
+
+
+def _meta_place(k, spacing):
+    try:
+        numbers = lambda *names: [float(v) for v in next(k[n] for n in names if n in k).split()]
+        place = np.eye(4)
+        place[:3, 3] = numbers("Offset", "Position", "Origin")
+        if any(n in k for n in ("TransformMatrix", "Orientation", "Rotation")):
+            # one row for the direction of each axis
+            place[:3, :3] = np.reshape(numbers("TransformMatrix", "Orientation", "Rotation"), (3, 3)).T
+        place[:3, :3] *= spacing or (1, 1, 1)
+    except (StopIteration, ValueError):
+        return None
+    # MetaImage counts x and y towards the left and back of the body, and NIfTI towards the right and front
+    place = _stated(place)
+    return None if place is None else np.diag([-1.0, -1, 1, 1]) @ place
 
 
 def scanco(path, want) -> Volume:

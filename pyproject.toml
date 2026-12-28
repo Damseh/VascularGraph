@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "vascgraph"
-version = "1.0.0a6"
+version = "1.0.0a7"
 description = "Turn 3D vessel maps into graphs with centrelines, radii and branch points"
 readme = "README.md"
 requires-python = ">=3.10"

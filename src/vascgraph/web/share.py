@@ -47,11 +47,22 @@ def method(session) -> str:
         size = f"spacing={tuple(float(v) for v in source['spacing'])}, unit={g.unit!r}"
         read = "".join(f", {k}={v!r}" for k, v in (source.get("read") or {}).items())
         code.append(f"volume = vascgraph.read_volume({source['name']!r}{read})")
+        mask = info.get("mask")
+        if mask:
+            out.append(f"Only what is inside this mask: {mask['name']}, grown by {mask['grow']:g} {unit}")
+            read = "".join(f", {k}={v!r}" for k, v in (mask.get("read") or {}).items())
+            code.append(f"mask = vascgraph.read_volume({mask['name']!r}{read})")
+            code.append(f"inside = vascgraph.read_mask(mask, volume, grow={mask['grow']:g}, "
+                        f"spacing={tuple(float(v) for v in source['spacing'])})")  # fmt: skip
         if info.get("crop"):
             crop = [tuple(int(v) for v in c) for c in info["crop"]]
             out.append("Part used: " + ", ".join(f"{a} {lo} to {hi}" for a, (lo, hi) in zip("xyz", crop)))
             code.append("part = volume.data[" + ", ".join(f"{lo}:{hi}" for lo, hi in crop[::-1]) + "]")
+            if mask:
+                code.append("inside = inside[" + ", ".join(f"{lo}:{hi}" for lo, hi in crop[::-1]) + "]")
         name = "part" if info.get("crop") else "volume"
+        if mask:
+            size += ", mask=inside"
         if how:
             out.append(
                 f"Vessels found with: {how['model']}, vessels {how['vessels']}, probability above {how['threshold']:g}"

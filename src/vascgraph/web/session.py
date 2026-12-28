@@ -20,6 +20,7 @@ import numpy as np
 from .. import extraction
 from .. import io as files
 from ..graph import VesselGraph, load
+from ..masking import cut, read_mask
 from ..readers.base import ChoiceNeeded, Volume, check_spacing, unit_name
 from . import measure
 from .pyramid import Pyramid, look
@@ -65,6 +66,8 @@ class Session:
     def _clear(self):
         self.source: dict | None = None  # what the open file says
         self.volume: Volume | None = None
+        self.mask: Volume | None = None
+        self.inside: np.ndarray | None = None  # the part of the volume that the mask keeps
         self.layers: dict[str, tuple[int, Layer]] = {}
         self.made: VesselGraph | None = None  # the graph as it was made or opened
         self.graph: VesselGraph | None = None  # the same, or with nodes at equal distances
@@ -171,7 +174,7 @@ class Session:
             (graph.positions.min(0) > -size * 0.02).all() and (graph.positions.max(0) < size * 1.02).all()
         )
 
-    def show(self, volume=None, graph=None):
+    def show(self, volume=None, graph=None, mask=None, mask_grow=0):
         """Show objects of the Python session."""
 
         def work():
@@ -182,6 +185,15 @@ class Session:
                 elif not isinstance(v, Volume):
                     v = Volume(np.asarray(v))
                 self._show_volume(v)
+            if mask is not None:
+                if self.volume is None:
+                    raise ValueError("a mask needs a volume")
+                m = files.read_volume(mask) if isinstance(mask, (str, os.PathLike)) else mask
+                self._show_mask(
+                    m if isinstance(m, Volume) else Volume(np.asarray(m), name="mask"),
+                    _distance(mask_grow),
+                    {},
+                )
             if graph is not None:
                 g = load(graph) if isinstance(graph, (str, os.PathLike)) else graph
                 if not self.source:
@@ -214,8 +226,64 @@ class Session:
     def respace(self, spacing, unit):
         """Another voxel size. The graph is dropped, because its lengths no longer hold."""
         spacing = check_spacing(spacing)
-        volume = self._need_volume()
-        self._start("Preparing the view", lambda: self._show_volume(volume, spacing, unit))
+        volume, mask, had = self._need_volume(), self.mask, self.source.get("mask")
+        read = self.source.get("read")
+
+        def work():
+            self._show_volume(volume, spacing, unit)
+            self.source["read"] = read
+            if mask is not None:
+                self._show_mask(mask, had["grow"], had["read"])
+
+        self._start("Preparing the view", work)
+
+    # ---- the mask
+
+    def open_mask(self, path, grow=0, **options):
+        """Keep only what is inside the mask in this file."""
+        volume, path, grow = self._need_volume(), Path(path).expanduser(), _distance(grow)
+
+        def work():
+            read = dict(options)
+            if path.suffix.lower() == ".raw" and path.is_file():
+                read.setdefault("shape", volume.data.shape[::-1])  # it has no header, and must fit the volume
+            self._show_mask(files.read_volume(path, **read), grow, read)
+
+        self._start("Opening the mask", work)
+
+    def grow_mask(self, grow):
+        if self.mask is None:
+            raise ValueError("open a mask first")
+        grow, mask, read = _distance(grow), self.mask, self.source["mask"]["read"]
+        self._start("Applying the mask", lambda: self._show_mask(mask, grow, read))
+
+    def drop_mask(self):
+        volume, source = self._need_volume(), self.source
+
+        def work():
+            self._show_volume(volume, source["spacing"], source["unit"])
+            self.source.update(
+                read=source.get("read"), kind=source["kind"], spacing_known=source["spacing_known"]
+            )
+
+        self._start("Removing the mask", work)
+
+    def _show_mask(self, mask, grow, read):
+        """Show the volume without what is outside the mask. The graph goes, because it was made from another part."""
+        volume, spacing = self.volume, self.source["spacing"]
+        self.progress("Applying the mask", 0, 1)
+        inside = read_mask(mask, volume, grow=grow, spacing=spacing)
+        shown = cut(volume, inside)
+        found = look(shown.data)
+        layer = self._layer(shown, spacing, self.source["kind"], found)
+        source = dict(
+            self.source, low=found["low"], high=found["high"],
+            mask=dict(name=mask.name, grow=grow, part=float(inside.mean()), read=read),
+        )  # fmt: skip
+        with self._lock:
+            self._clear()
+            self.volume, self.source, self.mask, self.inside = volume, source, mask, inside
+            self.layers["raw"] = (self._id(), layer)
 
     def _need_volume(self):
         if self.volume is None:
@@ -243,10 +311,15 @@ class Session:
 
     def _run(self, kind, crop, o):
         spacing, unit = self.source["spacing"], self.source["unit"]
-        volume = self.volume
+        volume, inside = self.volume, self.inside
         if any(b - a < n for (a, b), n in zip(crop, self.source["size"])):
             (x0, x1), (y0, y1), (z0, z1) = crop
             volume = Volume(volume.data[z0:z1, y0:y1, x0:x1], name=volume.name)
+            if inside is not None:
+                inside = inside[z0:z1, y0:y1, x0:x1]
+                if not inside.any():
+                    raise ValueError("The cropped part lies outside the mask.")
+        masked = {} if inside is None or inside.all() else dict(mask=inside)
         origin = tuple(a * s for (a, _), s in zip(crop, spacing))
         threshold = float(o.get("threshold") or 0)
         if kind == "raw":
@@ -257,13 +330,13 @@ class Session:
             if self._map_from != key or "map" not in self.layers:
                 from ..segmentation import segment
 
-                found = segment(volume, spacing=spacing, unit=unit, progress=self.progress, **how)
+                found = segment(volume, spacing=spacing, unit=unit, progress=self.progress, **how, **masked)
                 layer = self._layer(found, found.spacing, "map", origin=origin)
                 with self._lock:
                     self.layers["map"] = (self._id(), layer)
                     self._map_from = key
                     self.made = self.graph = self.vessels = self.drawing = None
-            volume, threshold = self.layers["map"][1].volume, 0
+            volume, threshold, masked = self.layers["map"][1].volume, 0, {}
             spacing = volume.spacing
             if not volume.data.any():
                 raise ValueError(
@@ -273,7 +346,7 @@ class Session:
         graph = extraction.extract(
             volume, spacing=spacing, unit=unit, threshold=threshold, grid=o.get("grid") or None,
             accuracy=bool(o.get("accuracy", True)), block=int(o.get("block") or 100), margin=int(o.get("margin") or 16),
-            threads=o.get("threads") or None, progress=self.progress,
+            threads=o.get("threads") or None, progress=self.progress, **masked,
         )  # fmt: skip
         if any(origin):
             graph = VesselGraph(
@@ -281,6 +354,8 @@ class Session:
             )
             graph.info["crop"] = crop
         graph.info["source"] = self.source["name"]
+        if "mask" in self.source:
+            graph.info["mask"] = {k: self.source["mask"][k] for k in ("name", "grow", "read")}
         plain = dict(threshold=0, grid=None, accuracy=True, block=100, margin=16)
         given = dict(threshold=threshold, **{k: o[k] for k in plain if k in o and k != "threshold"})
         graph.info["options"] = {k: v for k, v in given.items() if v != plain[k]}
@@ -460,6 +535,13 @@ class Session:
         files.append((f"{stem}.html", share.page(self)))
         files.append(("how_this_was_made.txt", share.method(self).encode()))
         return _zip(files)
+
+
+def _distance(grow):
+    grow = float(grow or 0)
+    if not 0 <= grow < float("inf"):
+        raise ValueError("the mask can grow by 0 or more")
+    return grow
 
 
 def _zip(files) -> bytes:

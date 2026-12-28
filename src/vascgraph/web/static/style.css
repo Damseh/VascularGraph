@@ -8,7 +8,7 @@ aside>header{display:flex;align-items:baseline;gap:10px}
 h1,h2,h3,p,dl,ul{margin:0}
 h1{font-size:22px;letter-spacing:-.01em}h2{font-size:16px;margin-bottom:8px}h3{font-size:14px;margin:16px 0 6px}
 #version,.quiet{color:var(--quiet);font-size:13px;font-weight:400}
-section,form,#file,#drop,#raw-options,#spacing-form{display:flex;flex-direction:column;gap:8px}
+section,form,#file,#drop,#raw-options,#spacing-form,#mask-panel{display:flex;flex-direction:column;gap:8px}
 #licence{overflow-wrap:anywhere}#spacing-form .row{gap:6px}#spacing-form input{padding:0 6px}#spacing-form input[type=number]{appearance:textfield;font-size:14px}#spacing-form input[list]{flex:1.3}
 #raw-options+*{margin-top:4px}
 label,legend{font-size:14px}legend{padding:0;margin-bottom:4px}
@@ -31,7 +31,7 @@ input[type=checkbox],input[type=radio]{accent-color:var(--main);min-height:0;wid
 .choice label:has(:checked){background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .choice label:has(:disabled){opacity:.45;cursor:default}.choice label:has(:focus-visible){outline:2px solid #3c7dff;outline-offset:2px}
 output{font-variant-numeric:tabular-nums;font-weight:600}
-#file-name{font-weight:600;overflow-wrap:anywhere}
+#file-name,#mask-name{font-weight:600;overflow-wrap:anywhere}
 #drop{border:1.5px dashed var(--line);border-radius:8px;padding:14px;background:var(--soft)}
 #drop.small{border-style:solid;padding:8px;background:none}#drop.small #drop-text,#drop.small #drop-help{display:none}
 body.dragging #drop{border-color:var(--main)}
