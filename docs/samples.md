@@ -37,6 +37,8 @@ The terms of `mra-kitware` allow research, teaching and medical development. Do 
 `vascgraph.sample_mask("mra-head")` gives a brain mask for a whole head, which `vascgraph demo` uses too. For `mra-kitware` it is only a
 rough outline, so a little of the scalp can stay and a few vessels at the border can be missing.
 
+[Worked examples](worked-examples.md) shows results in pictures and in 3D.
+
 ## From scan to graph in one command
 
 ```
