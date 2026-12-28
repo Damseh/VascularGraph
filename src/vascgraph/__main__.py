@@ -141,13 +141,13 @@ def main(argv=None) -> int:
                 volume, spacing=spacing, unit=unit, threshold=a.threshold, grid=a.grid, accuracy=not a.basic,
                 block=a.block, margin=a.margin, threads=a.threads, progress=progress if live else None, **mask,
             )  # fmt: skip
-        if live:
-            print("\r" + " " * 20 + "\r", end="", file=sys.stderr)
-        if a.node_spacing:
-            graph = graph.resample(a.node_spacing)
-        files = graph.save(a.graph)
-        if a.surface:
-            files.append(graph.surface().save(a.surface))
+            if live:
+                print("\r" + " " * 20 + "\r", end="", file=sys.stderr)
+            if a.node_spacing:
+                graph = graph.resample(a.node_spacing)
+            files = graph.save(a.graph)
+            if a.surface:
+                files.append(graph.surface().save(a.surface))
     except (OSError, ValueError, TypeError, ImportError, RuntimeError, MemoryError) as e:
         print(f"vascgraph: {e or type(e).__name__}", file=sys.stderr)
         return 1

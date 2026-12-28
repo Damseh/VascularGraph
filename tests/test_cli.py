@@ -70,6 +70,11 @@ def test_mask(raw, tree, tmp_path, capsys):
             main([*args, *bad])
 
 
+def test_notes_of_saving_are_single_lines(raw, tmp_path, capsys):
+    assert main([raw, str(tmp_path / "g.swc"), "--size", "96,96,96"]) == 0
+    assert "note: an .swc file cannot hold loops: 1 links" in capsys.readouterr().err
+
+
 def test_errors(raw, tmp_path, capsys):
     assert main([raw, str(tmp_path / "g.csv")]) == 1
     assert main([str(tmp_path / "none.nii"), str(tmp_path / "g.csv")]) == 1

@@ -101,7 +101,14 @@ def process(
 
     if spacing is not None:
         given, had = volume, volume.spacing
-        volume = Volume(given.data, spacing, unit or (given.unit if had else "unit"), given.name, given._file)
+        volume = Volume(
+            given.data,
+            spacing,
+            unit or (given.unit if had else "unit"),
+            given.name,
+            given._file,
+            given._place,
+        )
         volume._behind = given  # a file that was unpacked for it stays as long as it is there
 
     if segment is None:
