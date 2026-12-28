@@ -83,6 +83,7 @@ Each has its own `--help`.
 | `vascgraph samples` | Lists the [sample scans](samples.md) |
 | `vascgraph demo [SAMPLE] [FOLDER]` | Makes the graph of a sample. `--model` sets the model for raw ones, and `--view` shows the result |
 | `vascgraph batch SCANS --out FOLDER` | Does many scans |
+| `vascgraph compare GRAPH TRUTH` | [Scores a graph](measuring.md#how-good-is-a-graph) against a known one |
 
 ## vascgraph batch
 

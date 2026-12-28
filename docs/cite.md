@@ -32,6 +32,9 @@ import vascgraph
 print(vascgraph.MODELS["vesselfm"].citation)
 ```
 
+If you report the scores of `compare` or `diadem`, cite [NetMets](https://doi.org/10.1186/1471-2105-13-S8-S7) for `gfnr`, `gfpr`, `cfnr`
+and `cfpr`, and the [DIADEM metric](https://doi.org/10.1007/s12021-011-9117-y) for `diadem`.
+
 In your methods, give the version (`vascgraph.__version__`), the voxel size, and any setting you changed. The browser interface
 writes these down for you when you save everything.
 

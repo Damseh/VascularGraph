@@ -369,7 +369,10 @@ class VesselGraph:
 
 
 def load(path) -> VesselGraph:
-    """Read a graph written by :meth:`VesselGraph.save` as ``.npz`` or ``.json``."""
+    """Read a graph written by :meth:`VesselGraph.save` as ``.npz`` or ``.json``, or a tree from an ``.swc`` file.
+
+    Other programs write ``.swc`` too. Its lengths are taken as micrometres, unless VascGraph wrote another unit.
+    """
     path = Path(path)
     kind = path.suffix.lower()
     if kind == ".npz":
@@ -380,7 +383,11 @@ def load(path) -> VesselGraph:
     if kind == ".json":
         d = json.loads(path.read_text(encoding="utf-8"))
         return VesselGraph(d["positions"], d["radii"], d["edges"], d["unit"], d.get("info", {}))
-    raise ValueError(f"cannot read {path.name}: use .npz or .json")
+    if kind == ".swc":
+        from .convert import read_swc
+
+        return read_swc(VesselGraph, path)
+    raise ValueError(f"cannot read {path.name}: use .npz, .json or .swc")
 
 
 def _plain(v):

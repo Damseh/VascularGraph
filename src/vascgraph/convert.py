@@ -132,3 +132,27 @@ def write_swc(graph, path: Path):
             stacklevel=3,
         )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def read_swc(cls, path: Path):
+    unit, rows = "um", []
+    for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if line.startswith("# vessel graph written by vascgraph, lengths in "):
+            unit = line.split()[-1]
+        words = line.split("#")[0].split()
+        if not words:
+            continue
+        try:
+            rows.append([float(w) for w in words[:7]])
+            if len(rows[-1]) != 7:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"{path.name}, line {number}: expected id, type, x, y, z, radius, parent") from None
+    row = {int(r[0]): i for i, r in enumerate(rows)}
+    if len(row) != len(rows):
+        raise ValueError(f"{path.name}: two nodes have the same id")
+    links = [(i, int(r[6])) for i, r in enumerate(rows) if int(r[6]) >= 0]
+    for _, parent in links:
+        if parent not in row:
+            raise ValueError(f"{path.name}: the parent {parent} does not exist")
+    return cls([r[2:5] for r in rows], [r[5] for r in rows], [(row[p], i) for i, p in links], unit)

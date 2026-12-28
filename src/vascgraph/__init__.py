@@ -12,6 +12,7 @@ from importlib.metadata import PackageNotFoundError, version
 
 from .check import check
 from .compare import compare
+from .diadem import diadem
 from .extraction import Settings, extract
 from .graph import VesselGraph, load
 from .io import ChoiceNeeded, Volume, read_volume, supported_formats
@@ -40,6 +41,7 @@ __all__ = [
     "apply_mask",
     "check",
     "compare",
+    "diadem",
     "download_weights",
     "extract",
     "load",

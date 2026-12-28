@@ -141,10 +141,45 @@ print(f"{score['recall']:.0%} found, {score['precision']:.0%} right")
 | `f1` | The two in one number |
 | `distance` | Mean distance between the centrelines, where they agree |
 | `radius_error` | Mean difference of the radii there, as a share of the known radius |
+| `radius_rmse` | Root mean square difference of the radii there, in the unit of the graphs |
 | `junction_recall`, `junction_precision` | The same shares for branch points |
+| `gfnr` | How far the known vessels are from the graph: 0 on the line, near 1 where the graph has nothing |
+| `gfpr` | How far the graph is from the known vessels |
+| `cfnr` | Share of the known vessels whose connection is missing in the graph |
+| `cfpr` | Share of the vessels of the graph whose connection does not exist |
 
 Two places count as the same when they are closer than the known vessel radius, or 2 voxels for thin vessels. `tolerance=` sets
-another distance.
+another distance. Give it when you compare several methods or studies, and write it down with the scores.
+
+The known graph can come from VascGraph, from an `.swc` file (`vascgraph.load("known.swc")`), from
+[NetworkX](python.md#vesselgraph), or from your own arrays: `vascgraph.VesselGraph(positions, radii, edges, unit="um")`. Both graphs
+need the same unit and the same origin, which is the centre of the first voxel. From a terminal:
+
+```
+vascgraph compare graph.npz known.swc --tolerance 5
+```
+
+### The measures of the paper
+
+The [paper](cite.md) scores graphs with NetMets, the radius error and DIADEM.
+
+- **NetMets** ([Mayerich et al. 2012](https://doi.org/10.1186/1471-2105-13-S8-S7)) is `gfnr`, `gfpr`, `cfnr` and `cfpr`, and 0 is
+  best. The first two are the mean of 1 - exp(-d² / 2σ²) along the vessels, where d is the distance to the other graph and σ the
+  tolerance. For the last two, branch points and ends are paired between the graphs. A vessel is right when it is part of a
+  connection between two paired points that both graphs have, along the same way. A branch point that only one graph has does not
+  make the vessels through it wrong. A vessel whose end the graph does not have within the tolerance does count as wrong.
+- **The radius error** (MAP) is `radius_error`, as a share and not in percent.
+- **DIADEM** ([Gillette et al. 2011](https://doi.org/10.1007/s12021-011-9117-y)) is for trees, such as the arteries behind one inlet,
+  and 1 is best. `vascgraph.diadem` runs the original program, which needs Java. Its two files are in
+  [`legacy/VascGraph/GraphValidation`](https://github.com/Damseh/VascularGraph/tree/master/legacy/VascGraph/GraphValidation):
+
+<!-- not run -->
+```python
+score = vascgraph.diadem(graph, known, root=(12.0, 40.5, 8.0), program="DiademMetric.jar")
+```
+
+These numbers differ from those of the first version, which scored branch points and ends only, left out the largest distances, and
+rescaled the radii of each graph before comparing them. Do not mix scores of both versions in one table.
 
 ## Before you compare groups
 

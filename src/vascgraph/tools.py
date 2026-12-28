@@ -1,4 +1,4 @@
-"""The commands vascgraph check, samples, demo and batch."""
+"""The commands vascgraph check, samples, demo, batch and compare."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import sys
 import warnings
 
 from .check import check
+from .compare import compare
+from .graph import load
 from .pipeline import FILES, process, process_folder
 from .samples import SAMPLES, sample, sample_mask
 from .segmentation import MODELS
@@ -174,4 +176,23 @@ def _batch(argv) -> int:
     return _guard(work)
 
 
-COMMANDS = {"check": _check, "samples": _samples, "demo": _demo, "batch": _batch}
+def _compare(argv) -> int:
+    p = argparse.ArgumentParser(
+        prog="vascgraph compare", description="Score a graph against a known one of the same volume."
+    )
+    p.add_argument("graph", help="a .npz, .json or .swc file")
+    p.add_argument("truth", help="the known graph, in one of the same formats")
+    p.add_argument("--tolerance", type=float, metavar="D",
+                   help="largest distance at which two places count as the same, in the unit of the graphs "
+                   "(default: the known vessel radius, and at least 2 voxels)")  # fmt: skip
+    a = p.parse_args(argv)
+
+    def work():
+        for name, value in compare(load(a.graph), load(a.truth), tolerance=a.tolerance).items():
+            print(f"{name:20s}{value:.4g}")
+        return 0
+
+    return _guard(work)
+
+
+COMMANDS = {"check": _check, "samples": _samples, "demo": _demo, "batch": _batch, "compare": _compare}

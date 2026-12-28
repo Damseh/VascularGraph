@@ -48,6 +48,9 @@ graph = vascgraph.extract("synth1.mat")
 | `n_free_iteration` | `Settings(free_steps=...)` |
 | `area_param`, `poly_param` | `Settings(polygon_area=..., polygon_size=...)` |
 | Making patches and stitching them | Not needed. `extract` works block by block by itself |
+| `ValidateNetMets(true, graph).GetScores()` | `compare(graph, true)`: `gfnr`, `gfpr`, `cfnr`, `cfpr` |
+| `ValidateRadius(graph, true).GetScores()` | `compare(graph, true)`: `radius_error`, `radius_rmse` |
+| `ValidateDiadem(true, graph).GetScores()` | `diadem(graph, true)` |
 | `GraphPlot`, `StackPlot` and the desktop window | `view(volume, graph)` |
 
 ## What is different
