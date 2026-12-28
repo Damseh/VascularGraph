@@ -54,6 +54,7 @@ def process(
     segment: str | Callable[[Volume], Volume | np.ndarray] | None = None,
     spacing=None,
     unit: str | None = None,
+    largest_part: bool = False,
     node_spacing: float | None = None,
     save: Iterable[str] = ("npz", "csv", "vessels", "map"),
     read_options: dict | None = None,
@@ -77,6 +78,9 @@ def process(
         or as a :class:`Volume`.
     spacing, unit
         Voxel size along x, y, z and its unit. They replace what the file says.
+    largest_part
+        Keep only the largest connected part of the graph, as :meth:`VesselGraph.largest_part` does. This comes before
+        ``node_spacing``.
     node_spacing
         Put the nodes at equal distances along each vessel, this many voxels apart.
     save
@@ -126,6 +130,8 @@ def process(
     else:
         vessels = _segment(volume, model=segment, unit=unit, progress=progress, **(segment_options or {}))
     graph = _extract(vessels, unit=unit, progress=progress, **(extract_options or {}))
+    if largest_part:
+        graph = graph.largest_part()
     if node_spacing is not None:
         graph = graph.resample(node_spacing)
     result = Result(volume, vessels, graph)
@@ -205,7 +211,8 @@ def process_folder(
     Returns
     -------
     The rows of ``summary.csv`` as dicts: ``scan``, ``name``, ``status`` (``"done"``, ``"done before"`` or
-    ``"failed"``), ``error``, ``seconds`` and the numbers of :meth:`VesselGraph.summary`.
+    ``"failed"``), ``error``, ``seconds`` and the numbers of :meth:`VesselGraph.summary`. With ``largest_part``, ``parts_before``
+    and ``length_share`` say how many parts there were and which share of the vessel length was kept.
     """
     folder = Path(folder)
     if "name" in options:
@@ -236,6 +243,9 @@ def process_folder(
                 row["seconds"] = round(result.seconds, 2)
                 del result
             row.update(graph.summary())
+            if options.get("largest_part"):
+                kept = graph.info["largest_part"]
+                row.update(parts_before=kept["parts"], length_share=round(kept["length_share"], 4))
         except Exception as e:  # noqa: BLE001 - one bad scan must not lose the others
             row.update(status="failed", error=f"{type(e).__name__}: {e}")
         rows.append(row)

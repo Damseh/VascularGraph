@@ -82,6 +82,7 @@ process(
     segment=None,
     spacing=None,
     unit=None,
+    largest_part=False,
     node_spacing=None,
     save=('npz', 'csv', 'vessels', 'map'),
     read_options=None,
@@ -100,6 +101,7 @@ Read a scan, find its vessels when it is a raw image, make the graph and save th
 | `name` | Start of the file names. Default: the name of the scan. |
 | `segment` | None when `volume` is a vessel map already. For a raw image, the name of a model (see `vascgraph.MODELS`) or your own function: it gets the `Volume` and returns the vessel map, as an array of the same shape or as a `Volume`. |
 | `spacing`, `unit` | Voxel size along x, y, z and its unit. They replace what the file says. |
+| `largest_part` | Keep only the largest connected part of the graph, as `VesselGraph.largest_part` does. This comes before `node_spacing`. |
 | `node_spacing` | Put the nodes at equal distances along each vessel, this many voxels apart. |
 | `save` | Files to write: `"npz"`, `"json"`, `"csv"` (nodes and edges), `"vessels"` (a table with a row for each vessel), `"graphml"`, `"vtp"`, `"swc"`, `"glb"`, `"ply"`, `"stl"` (smooth walls), and `"map"` (the vessel map, when this call made it). |
 | `read_options`, `segment_options`, `extract_options` | More settings for `read_volume`, for the model in `segment` and for `extract`, as dicts. |
@@ -134,7 +136,8 @@ same settings and unchanged since, is not run again, so a stopped run can be sta
 | `options` | The other settings of `process`, the same for all scans. |
 
 **Returns:** The rows of `summary.csv` as dicts: `scan`, `name`, `status` (`"done"`, `"done before"` or
-`"failed"`), `error`, `seconds` and the numbers of `VesselGraph.summary`.
+`"failed"`), `error`, `seconds` and the numbers of `VesselGraph.summary`. With `largest_part`, `parts_before`
+and `length_share` say how many parts there were and which share of the vessel length was kept.
 
 ## Result
 
@@ -334,6 +337,18 @@ Split the graph at its junctions and ends.
 
 Each vessel is a dict with `nodes` (node numbers in order), `length`, `mean_radius`, `volume`
 and `tortuosity` (length over the straight distance; infinite for a closed loop).
+
+### VesselGraph.largest_part
+
+```python
+largest_part()
+```
+
+A new graph with only the largest connected part. This graph stays as it is.
+
+The largest part is the one with the greatest total vessel length. The small pieces that are not connected to
+it are left out. `info["largest_part"]` of the new graph says how many `parts` there were and which share
+of the vessel length was kept, as `length_share`.
 
 ### VesselGraph.resample
 

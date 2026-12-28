@@ -60,6 +60,11 @@ even = graph.resample(5, voxels=False)   # 5 units of length apart
 A vessel holds a whole number of steps, so the step in each vessel is the nearest one that fits. Junctions and vessel ends keep
 their places.
 
+## Only the main vessel tree
+
+`graph.largest_part()` makes a new graph without the small pieces that are not connected to the largest part. See
+[The largest connected part](measuring.md#the-largest-connected-part).
+
 ## Large volumes
 
 The volume is read and worked on block by block, so it does not have to fit in memory. For this, save it in an uncompressed file,

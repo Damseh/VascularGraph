@@ -21,6 +21,31 @@ def test_counts(small):
     assert "8 nodes" in repr(small) and small.summary()["unit"] == "um"
 
 
+def test_largest_part(small):
+    main = small.largest_part()
+    assert (main.n_nodes, main.n_edges, main.n_parts, main.n_loops) == (5, 5, 1, 1)
+    np.testing.assert_array_equal(main.positions, small.positions[:5])
+    np.testing.assert_array_equal(main.radii, small.radii[:5])
+    np.testing.assert_array_equal(main.edges, small.edges[:5])
+    share = main.total_length / small.total_length
+    assert main.info["largest_part"] == {"parts": 2, "length_share": pytest.approx(share)}
+    assert main.unit == "um" and small.n_nodes == 8 and "largest_part" not in small.info
+    assert main.largest_part().info == main.info  # a second time changes nothing
+
+
+def test_largest_part_is_the_longest_not_the_one_with_most_nodes():
+    x = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0], [0, 9, 0], [50, 9, 0], [7, 7, 7]]
+    g = VesselGraph(x, range(7), [[0, 1], [1, 2], [2, 3], [5, 4]])
+    main = g.largest_part()
+    assert main.positions[:, 0].tolist() == [0, 50] and main.edges.tolist() == [[1, 0]]
+    assert main.radii.tolist() == [4, 5] and main.info["largest_part"]["parts"] == 3
+
+
+def test_largest_part_without_links():
+    assert VesselGraph(np.zeros((0, 3)), [], []).largest_part().n_nodes == 0
+    assert VesselGraph([[0, 0, 0], [5, 0, 0]], [1, 1], []).largest_part().n_nodes == 1
+
+
 def test_vessels(small):
     v = small.vessels()
     assert len(v) == 3

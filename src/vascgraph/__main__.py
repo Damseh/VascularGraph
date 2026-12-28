@@ -85,6 +85,11 @@ def main(argv=None) -> int:
     g.add_argument("--probability", type=float, default=0.5, help="lower finds more vessels (default 0.5)")
     g.add_argument("--save-vessels", metavar="FILE", help="also save the vessel map, as .nii or .nii.gz")
     p.add_argument(
+        "--largest-part",
+        action="store_true",
+        help="keep only the largest connected part of the graph, and leave out the small separate pieces",
+    )
+    p.add_argument(
         "--node-spacing",
         type=float,
         metavar="N",
@@ -143,6 +148,8 @@ def main(argv=None) -> int:
             )  # fmt: skip
             if live:
                 print("\r" + " " * 20 + "\r", end="", file=sys.stderr)
+            if a.largest_part:
+                graph = graph.largest_part()
             if a.node_spacing:
                 graph = graph.resample(a.node_spacing)
             files = graph.save(a.graph)
@@ -157,6 +164,12 @@ def main(argv=None) -> int:
     if not a.quiet:
         for n in notes:
             print(f"note: {n.message}", file=sys.stderr)
+        if a.largest_part:
+            kept = graph.info["largest_part"]
+            print(
+                f"kept the largest of {kept['parts']} connected parts, with {kept['length_share']:.1%} of the length",
+                file=sys.stderr,
+            )
         print(
             f"{graph}\nin {graph.info['seconds']:.2f} s; wrote {', '.join(map(str, files))}", file=sys.stderr
         )

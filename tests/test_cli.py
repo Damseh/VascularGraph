@@ -55,6 +55,15 @@ def test_equal_nodes_and_surface(raw, tmp_path):
             main([raw, str(out), *bad])
 
 
+def test_largest_part(tmp_path, two_trees, capsys):
+    volume, both = two_trees
+    f, out = str(vascgraph.save_volume(volume, tmp_path / "v.nii")), tmp_path / "g.npz"
+    assert main([f, str(out), "--largest-part", "--node-spacing", "2"]) == 0
+    g = vascgraph.load(out)
+    assert g.n_parts == 1 and g.info["node_spacing"] == 2 and g.info["largest_part"]["parts"] == both.n_parts
+    assert f"kept the largest of {both.n_parts} connected parts" in capsys.readouterr().err
+
+
 def test_mask(raw, tree, tmp_path, capsys):
     mask, out = tmp_path / "half.raw", tmp_path / "g.npz"
     half = np.zeros(tree[0].shape, "u1")

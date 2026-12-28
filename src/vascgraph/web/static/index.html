@@ -82,6 +82,10 @@
       <form id="nodes-own-row" class="row" hidden><input id="nodes-own" type="number" min="0.05" max="1000" step="any" value="1.5" required aria-label="Distance in voxels"><button>Use</button></form>
       <p class="quiet">Equal steps along each vessel, for the numbers and the files below. The original graph is kept.</p>
     </div>
+    <div id="largest-form">
+      <label class="check"><input id="largest" type="checkbox">Keep only the largest connected part</label>
+      <p id="largest-note" class="quiet"></p>
+    </div>
     <dl id="numbers"></dl>
     <h3>Vessel length by radius</h3>
     <svg id="radii" role="img" aria-label="Vessel length by radius"></svg>

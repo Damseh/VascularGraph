@@ -100,14 +100,16 @@ Resampling first matters here, because otherwise the nearest node can be some wa
 
 ## The largest connected part
 
-```python
-sizes = np.bincount(graph.parts)
-inside = graph.parts == sizes.argmax()          # one True or False for each node
+A vessel map with gaps gives a graph in several parts. `largest_part` makes a new graph with only the main vessel tree, which is the
+part with the greatest total vessel length, and leaves out the pieces that are not connected to it. The graph it starts from does
+not change.
 
-number = np.cumsum(inside) - 1
-edges = number[graph.edges[inside[graph.edges[:, 0]]]]
-largest = vascgraph.VesselGraph(graph.positions[inside], graph.radii[inside], edges, graph.unit, graph.info)
+```python
+largest = graph.largest_part()
+largest.info["largest_part"]                    # how many parts there were, and the share of the length that was kept
 ```
+
+Look at that share before you use the result. When it is low, the gaps have cut off real vessels, not only small pieces.
 
 Many small parts usually mean gaps in the vessel map, not separate vessels.
 

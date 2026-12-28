@@ -69,6 +69,10 @@ The left side lists the numbers of the graph and shows how the vessel length is 
 **Distance between nodes** puts the nodes at equal steps along each vessel: 0.5, 1 or 2 voxels, or your own value. The numbers
 and the saved files then follow that choice. The original graph is kept, and **As made by the method** brings it back.
 
+**Keep only the largest connected part** leaves out the small pieces that are not connected to the main vessel tree. The page then
+says how much of the vessel length is left. The numbers and the saved files follow this choice too, and clearing the box brings
+the other parts back.
+
 **Display** changes how things are drawn:
 
 - **Smooth walls** draws the vessels as one surface with rounded branch points. This is for looking only: the graph and all
