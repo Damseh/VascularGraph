@@ -95,17 +95,18 @@ void main() {
 const wallMaterial = () => new T.ShaderMaterial({
   glslVersion: T.GLSL3, side: T.DoubleSide,
   uniforms: { grow: { value: 0 }, low: { value: new T.Vector3() }, span: { value: new T.Vector3() }, rmax: { value: 1 }, thinColour: { value: new T.Color() }, thickColour: { value: new T.Color() }, graphColour: { value: new T.Color('#8fd0ff') },
-    ramp: { value: 0 }, r0: { value: 0 }, r1: { value: 1 }, away: { value: 1 }, reach: { value: 1 }, show: { value: 1 } },
-  vertexShader: `in float radius; uniform vec3 low, span; uniform float grow, rmax, r0, r1, show; out vec3 n; out vec3 seen; out float t;
+    ramp: { value: 0 }, r0: { value: 0 }, r1: { value: 1 }, away: { value: 1 }, reach: { value: 1 }, show: { value: 1 }, blood: { value: 0 }, time: { value: 0 }, wave: { value: 1 }, tall: { value: 1 } },
+  vertexShader: `const vec3 TONES[8] = vec3[8](vec3(0.18, 0.53, 0.92), vec3(0.91, 0.39, 0.11), vec3(0.03, 0.64, 0.51), vec3(0.82, 0.55, 0.00), vec3(0.88, 0.31, 0.54), vec3(0.07, 0.65, 0.16), vec3(0.62, 0.51, 0.95), vec3(0.93, 0.38, 0.38));
+in float radius, level, phase; out vec4 tone; out float run; uniform vec3 low, span; uniform float grow, rmax, r0, r1, show; out vec3 n; out vec3 seen; out float t;
 void main() {
-  float r = radius * rmax; vec3 m = normalize(normal);
+  float r = radius * rmax; vec3 m = normalize(normal); tone = level > .5 ? vec4(TONES[int(level + .5) - 1], 1.) : vec4(.30, .33, .40, 0.); run = phase;
   float want = show * r * grow;
   vec4 p = modelViewMatrix * vec4(low + position * span - m * (r - want), 1.);
   n = normalMatrix * m; seen = p.xyz; t = clamp((sqrt(r) - sqrt(r0)) / (sqrt(r1) - sqrt(r0)), 0., 1.);
   gl_Position = projectionMatrix * p;
 }`,
-  fragmentShader: `precision highp float; in vec3 n; in vec3 seen; in float t; out vec4 colourOut;
-uniform vec3 thinColour, thickColour, graphColour; uniform float ramp, grow, away, reach, show;
+  fragmentShader: `precision highp float; in vec3 n; in vec3 seen; in float t; in vec4 tone; in float run; out vec4 colourOut;
+uniform vec3 thinColour, thickColour, graphColour; uniform float blood, time, wave, tall, ramp, grow, away, reach, show;
 ${LIGHT}
 vec3 five(float x) { vec3 c[5] = vec3[5](vec3(.36,.38,.84), vec3(.22,.58,.79), vec3(.18,.72,.60), vec3(.58,.84,.35), vec3(.99,.89,.23)); x *= 4.; int i = int(min(floor(x), 3.)); return mix(c[i], c[i + 1], x - float(i)); }
 void main() {
@@ -113,6 +114,12 @@ void main() {
   vec3 v = normalize(-seen), m = normalize(n); if (dot(m, v) < 0.) m = -m;
   vec3 base = mix(mix(thinColour, thickColour, t), five(t), ramp);
   base = mix(graphColour, base, smoothstep(.0, .5, grow));
+  if (blood > 0.) {
+    // where two vessels meet, the place along the flow jumps, so the light is left out there
+    float jump = length(vec2(dFdx(run), dFdy(run))) * tall / max(max(length(dFdx(seen)), length(dFdy(seen))), 1e-7), w = fract(run * wave - time);
+    float light = tone.a * (1. - smoothstep(1.6, 2.6, jump)) * smoothstep(.55, .97, w) * (1. - smoothstep(.97, 1., w));
+    base = mix(base, tone.rgb * (.72 + .5 * light) + vec3(.55) * light * light, blood);
+  }
   colourOut = vec4(shade(base, m, v, (length(seen) - away) / reach + .5), 1.);
 }`,
 });
@@ -201,12 +208,19 @@ function build({ head, part }) {
   walls.setAttribute('position', new T.BufferAttribute(columns(part('points', Uint16Array), 3), 3, true));
   walls.setAttribute('normal', new T.BufferAttribute(columns(part('normals', Int8Array), 3), 3, true));
   walls.setAttribute('radius', new T.BufferAttribute(part('radii', Uint16Array), 1, true));
+  const count = walls.attributes.radius.count;
+  walls.setAttribute('level', new T.BufferAttribute(part('level') || new Uint8Array(count), 1));
+  walls.setAttribute('phase', new T.BufferAttribute(part('phase', Uint16Array) || new Uint16Array(count), 1, true));
   walls.setIndex(new T.BufferAttribute(undelta(part('triangles')), 1));
   const wm = (out.walls = place(wallMaterial())).uniforms, [r0, , r1] = head.facts.radius;
   wm.rmax.value = head.radius, wm.r0.value = r0, wm.r1.value = r1;
   wm.thinColour.value.set(head.colours[0]), wm.thickColour.value.set(head.colours[2]);
   out.thin = head.thin || size.length() * .0011;
   const wallsMesh = (out.wallsMesh = new T.Mesh(walls, out.walls));
+  if (head.blood) {
+    wm.tall.value = head.blood.top * scale;
+    wm.wave.value = head.blood.top / (size.length() * (head.wave || .09));
+  }
   const dots = new T.BufferGeometry(), at = columns(part('nodes', Uint16Array), 3);
   const ends = undelta(part('links')), links = new T.BufferGeometry(), m = ends.length / 2;
   const here = new Uint16Array(m * 12), there = new Uint16Array(m * 12), side = new Float32Array(m * 4), quads = new Uint32Array(m * 6);
@@ -258,7 +272,7 @@ function setFlow(x) {
   now.cloud.uniforms.mix1.value = x - k;
 }
 
-// The state of the picture for a stage between 0 and 3.
+// The state of the picture for a stage between 0 and 3, or 4 when the result has blood flow.
 function pose() {
   const s = state.stage, v = now.volume?.uniforms, w = now.walls.uniforms, d = now.dots.uniforms;
   let raw, map, thin, grow, dots;
@@ -282,10 +296,17 @@ function pose() {
     now.box.visible = raw > .004 || map > 0;
   }
   if (now.pictures.length) (now.pictures[0].style.opacity = 1 - between(s, .1, 1)), (now.pictures[1].style.opacity = map);
+  const blood = now.head.blood ? between(s, 3, 3.8) : 0;
+  w.blood.value = blood, w.time.value = (state.time || 0) % 1;
   w.show.value = grow > 0 ? 1 : 0, w.grow.value = grow, w.ramp.value = state.ramp, now.wallsMesh.visible = grow > 0;
   now.links.uniforms.show.value = thin, now.linksMesh.visible = thin > 0 && grow < 1;
   d.show.value = dots, now.dotsMesh.visible = dots > 0;
 }
+// A path through the vessels, in the direction of the flow: where the eye is and where it looks.
+const tourAt = (list, x) => {
+  const f = clamp(x) * (list.length - 1), i = Math.min(Math.floor(f), list.length - 2), k = f - i;
+  return now.inner.localToWorld(new T.Vector3(...list[i]).lerp(new T.Vector3(...list[i + 1]), k));
+};
 function draw() {
   const w = canvas.clientWidth, h = canvas.clientHeight, dpr = state.ratio || Math.min(devicePixelRatio, 2) * quality;
   const size = renderer.getSize(new T.Vector2());
@@ -295,15 +316,20 @@ function draw() {
   const fit = Math.max(1, 1.25 / camera.aspect);
   const far = ((now.head.distance || 3.6) * fit) / view.zoom;
   camera.position.set(Math.sin(view.turn) * Math.cos(view.tilt), Math.sin(view.tilt), Math.cos(view.turn) * Math.cos(view.tilt)).multiplyScalar(far);
-  camera.up.set(0, 1, 0), camera.lookAt(0, 0, 0);
-  camera.setViewOffset(w, h, view.x - (state.shift ?? (w > 1000 ? .07 : 0)) * w, view.y + (state.lift ?? .05) * h, w, h);
+  const inside = now.head.tour ? ease(state.tour || 0) : 0, aim = new T.Vector3();
+  world.updateMatrixWorld(true);
+  if (inside > 0) camera.position.lerp(tourAt(now.head.tour.eye, state.at || 0), inside), aim.lerp(tourAt(now.head.tour.look, state.at || 0), Math.min(1, inside * 1.15));
+  const near = far + (.42 - far) * inside, deep = 1.7 + (.9 - 1.7) * inside;
+  camera.near = .01 - .006 * inside, camera.fov = 30 + 22 * inside;
+  camera.up.set(0, 1, 0), camera.lookAt(aim);
+  camera.setViewOffset(w, h, (view.x - (state.shift ?? (w > 1000 ? .07 : 0)) * w) * (1 - inside), (view.y + (state.lift ?? .05) * h) * (1 - inside), w, h);
   camera.updateProjectionMatrix(), camera.updateMatrixWorld(), world.updateMatrixWorld(true);
   pose();
   if (now.volume) {
     const eye = now.box.worldToLocal(camera.position.clone()), v = now.volume.uniforms;
     v.eye.value.copy(eye), v.view.value.getNormalMatrix(new T.Matrix4().multiplyMatrices(camera.matrixWorldInverse, now.box.matrixWorld));
     v.grain.value = state.grain ?? 1;
-    v.away.value = far / now.scale, v.reach.value = 1.7 / now.scale, v.steps.value = state.steps || 300 * quality + 60;
+    v.away.value = near / now.scale, v.reach.value = deep / now.scale, v.steps.value = state.steps || 300 * quality + 60;
   }
   // the pictures were taken with the same camera, so they lie exactly over the model
   for (const p of now.pictures) {
@@ -311,7 +337,7 @@ function draw() {
     p.style.left = `${w / 2 + (state.shift ?? (w > 1000 ? .07 : 0)) * w - view.x}px`;
     p.style.top = `${h / 2 - (state.lift ?? .05) * h - view.y}px`;
   }
-  for (const m of [now.walls, now.links, now.dots, now.cloud]) if (m) (m.uniforms.away.value = far), (m.uniforms.reach.value = 1.7), m.uniforms.height && (m.uniforms.height.value = h * dpr);
+  for (const m of [now.walls, now.links, now.dots, now.cloud]) if (m) (m.uniforms.away.value = near), (m.uniforms.reach.value = deep), m.uniforms.height && (m.uniforms.height.value = h * dpr);
   renderer.render(scene, camera);
 }
 
@@ -321,6 +347,7 @@ const SAMPLES = [
   { id: 'two-photon-deep', tab: 'Two-photon, deep stack' },
   { id: 'mri', tab: 'MRI' },
   { id: 'mra', tab: 'MR angiography' },
+  { id: 'flow', tab: 'Blood flow' },
   { id: 'method', tab: 'How it works' },
 ];
 const loaded = new Map(), query = new URLSearchParams(location.search);
@@ -347,7 +374,7 @@ async function open(id) {
     return;
   }
   const h = now.head;
-  Object.assign(state, { stage: 0, target: 0, hold: 0, play: true, strip: 0, wantStrip: 0 });
+  Object.assign(state, { stage: 0, target: 0, hold: 0, play: true, strip: 0, wantStrip: 0, tour: 0, travel: false, at: 0 });
   Object.assign(view, { turn: h.view[0], tilt: h.view[1], zoom: 1, x: 0, y: 0 });
   $('h1').textContent = h.title, $('#about').textContent = h.about;
   $('#facts').innerHTML = '';
@@ -372,20 +399,25 @@ async function open(id) {
   update();
   if (!state.frozen) try { history.replaceState(null, '', '?sample=' + id); } catch { /* not allowed inside some frames */ }
 }
+const last = () => (now ? now.head.stages.length - 1 : 3);
 function update() {
   document.querySelectorAll('#stages button').forEach((b, i) => b.setAttribute('aria-pressed', i === state.target));
+  $('#travel').hidden = !now?.head.tour || state.target < 3;
+  $('#travel').textContent = state.travel ? 'Leave the vessels' : 'Travel inside';
   $('#play').textContent = state.play ? 'Pause' : 'Play';
   $('#caption').textContent = now ? now.head.captions[state.target] : '';
   $('#mask').hidden = !now?.head.parts.outside || state.target !== 1;   // the graph is made from the vessels inside the mask
   $('#mask').setAttribute('aria-pressed', state.wantStrip > 0);
   $('#mask').textContent = state.wantStrip ? 'Brain mask: on' : 'Brain mask: off';
   $('#ramp').setAttribute('aria-pressed', state.ramp > 0);
+  $('#ramp').hidden = state.target > 3;   // the blood flow step has colours of its own
 }
 for (const s of SAMPLES) {
   const b = document.createElement('button');
   (b.textContent = s.tab), (b.dataset.id = s.id), (b.onclick = () => open(s.id)), $('#samples').append(b);
 }
-$('#play').onclick = () => { state.play = !state.play; if (state.play && state.target === 3) (state.target = 0), (state.wantStrip = 0); state.hold = 0; update(); };
+$('#play').onclick = () => { state.play = !state.play; if (state.play && state.target === last()) (state.target = 0), (state.wantStrip = 0); state.hold = 0; update(); };
+$('#travel').onclick = () => { state.travel = !state.travel; if (state.travel) (state.play = false), (state.at = state.tour > 0 ? state.at : 0); update(); };
 $('#mask').onclick = () => { state.play = false; if (state.target !== 1) state.target = 1, state.wantStrip = 0; else state.wantStrip = 1 - state.wantStrip; update(); };
 $('#ramp').onclick = () => { state.ramp = 1 - state.ramp; if (state.ramp) (state.play = false), (state.target = 3); update(); };
 
@@ -418,11 +450,11 @@ canvas.addEventListener('keydown', (e) => {
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 if (still) state.auto = state.play = false;
-let last = 0, slow = 0;
+let before = 0, slow = 0;
 function tick(t) {
   if (state.frozen) return;
-  const real = Math.min((t - last) / 1000, .5), dt = Math.min(real, .05);
-  last = t;
+  const real = Math.min((t - before) / 1000, .5), dt = Math.min(real, .05);
+  before = t;
   if (now && !document.hidden) {
     // lower the resolution on slow graphics, raise it again when there is room
     slow = slow * .92 + real * .08;
@@ -432,7 +464,11 @@ function tick(t) {
       // back to the view of the pictures
       const [turn, tilt] = now.head.view, off = Math.atan2(Math.sin(turn - view.turn), Math.cos(turn - view.turn)), k = Math.min(1, dt * 7);
       (view.turn += off * k), (view.tilt += (tilt - view.tilt) * k);
-    } else if (state.auto) view.turn += dt * .16;
+    } else if (state.auto && !state.travel) view.turn += dt * .16;
+    if (state.travel && state.target < 3) (state.travel = false), update();
+    state.tour = clamp((state.tour || 0) + (state.travel ? dt : -dt) / 2.2);
+    if (state.travel && state.tour > .6) { state.at += dt * 45 / now.head.tour.length; if (state.at >= 1) (state.at = 1), (state.travel = false), update(); }
+    if (!still) state.time = (state.time || 0) + dt * .55;
     const pace = now.steps && state.stage >= .98 && state.target === 2 ? .22 : .75;
     const gap = state.target - state.stage;
     state.stage += Math.sign(gap) * Math.min(Math.abs(gap), dt * pace * (still ? 99 : 1));
@@ -441,9 +477,9 @@ function tick(t) {
       state.hold += dt;
       const masked = now.head.parts.outside && state.target === 1;
       if (masked && !state.wantStrip && state.hold > 1.8) (state.wantStrip = 1), update();
-      if (state.hold > (state.target === 3 ? 6 : masked ? 4.6 : 2)) {
+      if (state.hold > (state.target === last() ? 6 : state.target === 3 ? 3 : masked ? 4.6 : 2)) {
         state.hold = 0;
-        if (state.target === 3) state.play = false; else state.target++;
+        if (state.target === last()) state.play = false; else state.target++;
         update();
       }
     }
@@ -457,6 +493,6 @@ window.demo = { state, view, draw, open, get now() { return now; } };
 if (query.has('still')) state.frozen = true;
 open(query.get('sample') || SAMPLES[0].id).then(() => {
   const s = query.get('stage');
-  if (s !== null && now) (state.play = false), (state.target = state.stage = clamp(+s || 0, 0, 3)), (state.target = Math.round(state.target)), update();
+  if (s !== null && now) (state.play = false), (state.target = state.stage = clamp(+s || 0, 0, last())), (state.target = Math.round(state.target)), update();
   if (!state.frozen) requestAnimationFrame(tick);
 });
