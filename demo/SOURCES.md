@@ -54,7 +54,8 @@ deep two-photon stack holds only the graph and the walls.
   Sink 2 (node 36) is changed to a source only to show how. The commands at the end give the same graph, directions and levels.
 - **Blood flow, in the 3D demo.** The light in the vessels shows the direction only, not the speed. In the MR angiography piece, the sources and
   sinks are the suggestions of VascGraph. In the deep stack, the widest vessel tree is the source and all other wide ends are sinks.
-- **Video of a two-photon stack.** The real browser interface, filmed step by step with the deep stack above. The voxel size, 1.2 x 1.2 x 2.0 µm, is given first,
+- **Video of a two-photon stack.** The real browser interface, filmed step by step with the deep stack above. For the film, the 3D view is
+  turned so that the brain surface is on top. The interface itself opens such a stack lying on its side. The voxel size, 1.2 x 1.2 x 2.0 µm, is given first,
   and vesselFM runs with "Look for thick vessels too" and a block overlap of 24. Waiting times are cut or sped up. The sources and sinks were
   picked from the suggested wide ends: the widest vessel tree is the source, all others are sinks. No expert has checked them. The last part, the
   light and the travel inside, is drawn with the 3D demo from the graph that was made in the film.
