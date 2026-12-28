@@ -14,6 +14,7 @@ GROUPS = {
     "Find the vessels": ["segment", "MODELS", "download_weights", "read_mask", "apply_mask"],
     "Make the graph": ["extract", "Settings"],
     "The graph": ["VesselGraph", "load", "compare", "diadem"],
+    "Blood flow": ["suggest_openings", "Opening", "ask_ai", "Proposal", "DirectedGraph"],
     "Surfaces": ["SurfaceMesh"],
     "The browser interface": ["view"],
     "Try it out": ["check", "sample", "sample_mask", "SAMPLES", "synthetic_vessels"],

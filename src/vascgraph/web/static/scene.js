@@ -9,6 +9,11 @@ const BACK = { black: [.027, .031, .047], white: [1, 1, 1] };
 export const RAMP = ['#5b62d6', '#3795c9', '#2fb79a', '#93d558', '#fde33a'];
 export const rampCss = `linear-gradient(90deg,${RAMP.join()})`;
 
+// Neighbouring branching levels stay apart for people with colour blindness. After the last colour they start again.
+export const LEVELS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+export const MARKS = { black: { source: '#ffffff', sink: '#ffd60a', unsure: '#9aa1b0' }, white: { source: '#111318', sink: '#a87900', unsure: '#767d8c' } };
+const rgb = c => { const n = parseInt(c.slice(1), 16); return new T.Vector3(n >> 16, n >> 8 & 255, n & 255).divideScalar(255) };
+
 const shade = `
 uniform vec3 back;
 vec3 lit(vec3 c, vec3 n, vec3 toEye, float dist, vec2 fade, float marked) {
@@ -23,11 +28,20 @@ vec3 byRadius(float r, vec2 range, vec3 tone[5]) {
   return mix(tone[i], tone[i + 1], t - float(i));
 }`;
 const hues = `
+uniform highp usampler2D levels;
+uniform vec3 levelTone[8], rest;
+uniform uint most;
 vec3 hue(uint n) {
   float h = fract(float(n % 65521u) * .61803398875), l = .75 + .25 * fract(float(n % 251u) * .37);
   return l * (.35 + .65 * clamp(abs(fract(h + vec3(0., .667, .333)) * 6. - 3.) - 1., 0., 1.));
 }
+vec3 byLevel(uint vessel) {
+  int w = textureSize(levels, 0).x;
+  uint n = texelFetch(levels, ivec2(int(vessel) % w, int(vessel) / w), 0).r;
+  return n == 0u || n > most ? rest : levelTone[int((n - 1u) % 8u)];
+}
 vec3 paint(uint vessel, uint part, int colouring, vec3 solid) {
+  if (colouring == 4) return byLevel(vessel);
   return colouring == 1 ? hue(vessel + 1u) : colouring == 2 ? (part == 0u ? solid : hue(part)) : solid;
 }`;
 // The surface of the vessels, as triangles that the server makes for the parts in view.
@@ -146,6 +160,31 @@ void main() {
 #endif
 }`;
 
+// Arrows along the vessels that point the way the blood runs. Each is drawn in front of its own vessel, and behind others.
+const arrowVertex = `
+attribute vec4 a, b;
+attribute uint level;
+attribute float lift;
+uniform uint most;
+uniform vec3 clipMin, clipMax;
+varying vec3 n, middle;
+void main() {
+  if (level > most || any(lessThan(a.xyz, clipMin)) || any(greaterThan(a.xyz, clipMax))) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  vec3 w = b.xyz, u = normalize(cross(w, abs(w.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), v = cross(u, w);
+  mat3 turn = mat3(u, w, v);
+  vec4 e = viewMatrix * vec4(a.xyz + turn * (position * vec3(a.w, b.w, a.w)), 1.);
+  middle = e.xyz; n = mat3(viewMatrix) * turn * (normal / vec3(a.w, b.w, a.w));
+  gl_Position = projectionMatrix * e;
+  vec4 near = projectionMatrix * vec4(e.xyz * max(.05, 1. - lift / length(e.xyz)), 1.);
+  gl_Position.z = near.z / near.w * gl_Position.w;
+}`;
+const arrowFragment = `
+uniform vec3 solid;
+uniform vec2 fade;
+varying vec3 n, middle;
+${shade}
+void main() { vec3 m = normalize(n); gl_FragColor = vec4(mix(solid, lit(solid, gl_FrontFacing ? m : -m, normalize(-middle), -middle.z, fade, 1.), .55), 1.); }`;
+
 const screenVertex = `varying vec2 uv2; void main() { uv2 = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }`;
 const volumeFragment = `
 precision highp sampler3D;
@@ -239,10 +278,11 @@ export class Scene {
     this.gl = this.renderer.getContext();
     box.prepend(this.renderer.domElement);
     this.camera = new T.PerspectiveCamera(35, 1, 1, 1e5);
-    const tones = RAMP.map(c => { const n = parseInt(c.slice(1), 16); return new T.Vector3(n >> 16, n >> 8 & 255, n & 255).divideScalar(255) });
+    const tones = RAMP.map(rgb);
     this.shared = {
       pixel: { value: 1 }, clipMin: { value: new T.Vector3(-1e9, -1e9, -1e9) }, clipMax: { value: new T.Vector3(1e9, 1e9, 1e9) },
       tone: { value: tones }, range: { value: new T.Vector2(0, 1) }, fade: { value: new T.Vector2(0, 1) }, chosen: { value: 0xffffffff }, back: { value: new T.Vector3(...BACK.black) },
+      levels: { value: null }, levelTone: { value: LEVELS.map(rgb) }, rest: { value: new T.Vector3(.3, .32, .37) }, most: { value: 0xffffffff },
     };
     const tube = (round, more) => new T.ShaderMaterial({
       side: T.DoubleSide, defines: round ? { ROUND: 1 } : {}, vertexShader: tubeVertex, fragmentShader: tubeFragment,
@@ -254,7 +294,10 @@ export class Scene {
     this.flat = tube(false, this.look);
     this.round = tube(true, this.look);
     const dot = (r, g, b, grow) => tube(true, { colouring: { value: 3 }, solid: { value: new T.Vector3(r, g, b) }, grow: { value: grow }, pixel: { value: 1 }, chosen: { value: 0xffffffff } });
-    this.dots = { junctions: dot(1, .55, .2, 1.3), ends: dot(.95, .35, .75, 1.3), nodes: dot(1, .5, .25, 0) };
+    this.dots = { junctions: dot(1, .55, .2, 1.3), ends: dot(.95, .35, .75, 1.3), nodes: dot(1, .5, .25, 0), source: dot(1, 1, 1, 1.6), sink: dot(1, .84, .04, 1.6), unsure: dot(.6, .63, .69, 1.6), target: dot(1, .42, .2, 1.9) };
+    const arrow = (...c) => new T.ShaderMaterial({ side: T.DoubleSide, vertexShader: arrowVertex, fragmentShader: arrowFragment, uniforms: { ...this.shared, solid: { value: new T.Vector3(...c) } } });
+    this.arrow = { arrows: arrow(1, 1, 1), estimates: arrow(.55, .58, .65) };
+    this._setLevels(new Uint32Array(1));
     this.world = new T.Scene();
     this.links = new T.Group();
     this.world.add(this.links);
@@ -411,6 +454,7 @@ export class Scene {
   setGraph(g) {
     this._dropWalls();
     for (const m of [...this.links.children, ...(this.marks || [])]) { m.removeFromParent(); m.geometry.dispose() }
+    this.setFlow(null);
     this.graph = g; this.marks = []; this.pieces = []; this.sets = {}; this.shared.chosen.value = 0xffffffff;
     if (g) {
       for (const name of ['junctions', 'ends']) this.addMarks(name, g[name]);
@@ -545,8 +589,48 @@ export class Scene {
     return out;
   }
 
+  _setLevels(levels) { // the branching level of each vessel, in a picture that the shaders can look up
+    const w = Math.min(4096, Math.max(1, levels.length)), h = Math.max(1, Math.ceil(levels.length / w)), all = new Uint32Array(w * h);
+    all.set(levels);
+    this.shared.levels.value?.dispose();
+    this.shared.levels.value = Object.assign(new T.DataTexture(all, w, h, T.RedIntegerFormat, T.UnsignedIntType), { internalFormat: 'R32UI', needsUpdate: true });
+  }
+  // null, or { levels, arrows, arrowLevels, estimates, estimateLevels }
+  setFlow(f) {
+    for (const m of this.flowMeshes || []) { m.removeFromParent(); m.geometry.dispose() }
+    this.flowMeshes = [];
+    this._setLevels(f?.levels || new Uint32Array(1));
+    if (f) for (const [name, at, level] of [['arrows', f.arrows, f.arrowLevels], ['estimates', f.estimates, f.estimateLevels]]) {
+      const b = this.graph.box, least = Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) * .004, out = [], lift = [], levels = [];
+      for (let i = 0; i < level.length; i++) {
+        const o = i * 8, r = at[o + 3], room = at[o + 7], wide = Math.min(Math.max(.7 * r, least), room * .25);
+        if (wide < .5 * least) continue; // the vessel is too short for an arrow that can be seen
+        out.push(at[o], at[o + 1], at[o + 2], wide, at[o + 4], at[o + 5], at[o + 6], wide * 2.8); lift.push(1.6 * r + wide); levels.push(level[i]);
+      }
+      if (!levels.length) continue;
+      const cone = new T.ConeGeometry(1, 1, 14, 1), g = new T.InstancedBufferGeometry(), all = new T.InstancedInterleavedBuffer(new Float32Array(out), 8), n = new T.InstancedBufferAttribute(new Uint32Array(levels), 1);
+      n.gpuType = T.IntType;
+      g.setIndex(cone.index).setAttribute('position', cone.attributes.position).setAttribute('normal', cone.attributes.normal).setAttribute('a', new T.InterleavedBufferAttribute(all, 4, 0)).setAttribute('b', new T.InterleavedBufferAttribute(all, 4, 4)).setAttribute('level', n).setAttribute('lift', new T.InstancedBufferAttribute(new Float32Array(lift), 1));
+      g.instanceCount = levels.length;
+      const m = new T.Mesh(g, this.arrow[name]); m.frustumCulled = false; m.visible = !!this.arrowsOn; this.world.add(m); this.flowMeshes.push(m);
+    }
+    this.touch();
+  }
+  setArrows(on) { this.arrowsOn = on; for (const m of this.flowMeshes) m.visible = on; this.touch() }
+  setMost(level) { this.shared.most.value = level; this.touch() } // vessels of later levels are grey
+  replaceMarks(name, at) { // all marks of this kind, or none
+    this.marks = (this.marks || []).filter(m => { if (m.name !== name) return true; m.removeFromParent(); m.geometry.dispose() });
+    if (at.length && this.graph) this.addMarks(name, new Float32Array(at));
+    this.setMarks(name, true);
+  }
+  place([x, y, z], w = this.box.clientWidth, h = this.box.clientHeight, pad = this.pad) { // where a point is on the screen, or null behind the viewer
+    const p = new T.Vector3(x, y, z).applyMatrix4(this.camera.matrixWorldInverse), k = h / 2 / Math.tan(FOV / 2);
+    return p.z < 0 ? [w / 2 - pad / 2 + k * p.x / -p.z, h / 2 - k * p.y / -p.z] : null;
+  }
+  goTo([x, y, z], radius) { this.focus.set(x, y, z); this.distance = Math.min(this.distance, Math.max(.12, 25 * radius / (this.size || 100))); this.touch() }
+
   setMarks(name, on) { for (const m of this.marks || []) if (m.name === name) m.visible = on; this.touch() }
-  setColouring(name) { this.look.colouring.value = ['radius', 'vessel', 'part', 'one'].indexOf(name); this.touch() }
+  setColouring(name) { this.look.colouring.value = ['radius', 'vessel', 'part', 'one', 'level'].indexOf(name); this.touch() }
   setGraphShown(on) { this.showGraph = on; this.touch() }
   setChosen(id) { this.shared.chosen.value = id ?? 0xffffffff; this.touch() }
 
@@ -577,6 +661,9 @@ export class Scene {
   setPad(pixels) { this.pad = pixels; this.touch() } // covered at the right side
   setBack(name) { // black or white
     this.shared.back.value.set(...BACK[name]); this.volumeMaterial.uniforms.ink.value.set(...name === 'white' ? [.22, .27, .36] : [.88, .94, 1]);
+    for (const [kind, c] of Object.entries(MARKS[name])) this.dots[kind].uniforms.solid.value.copy(rgb(c));
+    this.arrow.arrows.uniforms.solid.value.set(...name === 'white' ? [.1, .11, .14] : [1, 1, 1]);
+    this.shared.rest.value.set(...name === 'white' ? [.78, .8, .84] : [.3, .32, .37]);
     this.touch();
   }
   get perLength() { return 1 / (this._pixel() * this.reach * this.distance) } // screen pixels per length, in the middle of the view
@@ -664,7 +751,7 @@ export class Scene {
   _layers(sharp, step) { // the graph and the volume, each in its own picture
     const { renderer: R, camera } = this, pixel = this._pixel(), ratio = R.getPixelRatio();
     this.shared.pixel.value = (this.style === 'lines' ? 1.1 : .6) * pixel;
-    for (const m of Object.values(this.dots)) m.uniforms.pixel.value = (m === this.dots.nodes ? 2.6 : 3) * pixel;
+    for (const m of Object.values(this.dots)) m.uniforms.pixel.value = (m === this.dots.nodes ? 2.6 : m === this.dots.target ? 9 : [this.dots.source, this.dots.sink, this.dots.unsure].includes(m) ? 6 : 3) * pixel;
     const simple = this.drawnSet?.fine.length / 8 > FEW_LINKS, thin = this.style === 'lines';
     for (const p of this.pieces || []) {
       const one = 1 / (Math.max(1, p.box.distanceToPoint(camera.position)) * pixel); // screen pixels per length
@@ -759,7 +846,7 @@ export class Scene {
       else { this.yaw -= dx * .006; this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch + dy * .006)) }
       down.set(e.pointerId, [e.clientX, e.clientY]); act();
     });
-    const up = e => { if (!down.delete(e.pointerId)) return; this.drag = down.size > 0; this.touch(); if (e.type === 'pointerup' && moved < 5 && !down.size && e.button === 0) { const r = el.getBoundingClientRect(); this.onPick?.(this.pick(e.clientX - r.left, e.clientY - r.top)) } };
+    const up = e => { if (!down.delete(e.pointerId)) return; this.drag = down.size > 0; this.touch(); if (e.type === 'pointerup' && moved < 5 && !down.size && e.button === 0) { const r = el.getBoundingClientRect(); this.onPick?.(this.pick(e.clientX - r.left, e.clientY - r.top), [e.clientX - r.left, e.clientY - r.top]) } };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     el.addEventListener('contextmenu', e => e.preventDefault());
     el.addEventListener('wheel', e => { e.preventDefault(); this.zoom(Math.exp(Math.max(-60, Math.min(60, e.deltaY * (e.deltaMode ? 20 : 1))) * .003)); act() }, { passive: false });

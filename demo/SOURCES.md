@@ -8,6 +8,7 @@ The scans in the table may be shared publicly, except the deep two-photon stack.
 | Two-photon, deep stack | Two-photon microscopy of the mouse brain. See the publications below | Not included. No licence for reuse | vesselFM |
 | MRI | Subject 01 at 10.5 T, third echo, from [OpenNeuro ds007418](https://openneuro.org/datasets/ds007418), Liu et al. 2026, [doi:10.1002/mrm.70366](https://doi.org/10.1002/mrm.70366) | CC0 | vesselFM |
 | MR angiography | Subject 000, a healthy control, from [OpenNeuro ds003949](https://openneuro.org/datasets/ds003949), Di Noto et al. 2023, [doi:10.1007/s12021-022-09597-0](https://doi.org/10.1007/s12021-022-09597-0) | CC0 | VesselSim |
+| Video of directed graphs, `flow.mp4` and `images/flow.webp` | The sample `mra` of the package: a piece at the base of the brain from the same OpenNeuro ds003949 | CC0 | VesselSim |
 
 **Models.** [vesselFM](https://github.com/bwittmann/vesselFM) (Wittmann et al.) is limited to research and non-commercial use, and its
 [terms](https://huggingface.co/bwittmann/vesselFM/blob/main/LICENSE) also cover what it makes. So `data/two-photon.bin`, `data/mri.bin`,
@@ -46,3 +47,6 @@ non-commercial purposes only. [VesselSim](https://huggingface.co/e-rain/VesselSi
 
 The files in `data/` hold a smaller copy of each scan, the vessel map, the graph and the smooth walls, packed for the viewer. The file of the
 deep two-photon stack holds only the graph and the walls.
+- **Video of directed graphs.** The real browser interface, filmed step by step. Waiting times are cut, and finding the vessels, about 40 seconds
+  on 4 processor cores, is sped up. Sources and sinks are the suggestions of VascGraph from the vessel widths, not checked by an expert.
+  Sink 2 (node 36) is changed to a source only to show how. The commands at the end give the same graph, directions and levels.

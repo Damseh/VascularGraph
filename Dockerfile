@@ -18,7 +18,7 @@ ARG TORCH=torch>=2.6
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 RUN if [ -n "$TORCH" ]; then pip install --no-cache-dir --index-url "$TORCH_INDEX" "$TORCH"; fi
 COPY --from=build /wheels /wheels
-RUN pip install --no-cache-dir /wheels/*.whl && rm -r /wheels
+RUN pip install --no-cache-dir /wheels/*.whl "anthropic>=2.2" && rm -r /wheels
 
 # not the administrator; /cache keeps the downloaded models and any user may write to it
 RUN useradd --create-home vascgraph && mkdir -p /data /cache && chmod 1777 /cache

@@ -86,6 +86,19 @@ def method(session) -> str:
         else:
             out.append(f"Nodes: {step:.3g} {unit} apart along each vessel")
         code.append(f"graph = graph.resample({float(step):.6g}, voxels=False)")
+    if session.flow:
+        f = session.flow
+        for name, nodes in (
+            ("Sources, where blood enters", f.sources),
+            ("Sinks, where blood leaves", f.sinks),
+        ):
+            if nodes:
+                out.append(f"{name}: node {', '.join(map(str, nodes))}")
+        start = f.info["levels_from"]
+        out.append(f"Branching levels count from the {start}")
+        usual = "sources" if f.sources else "sinks"
+        more = "" if start == usual else f", levels_from={start!r}"
+        code.append(f"graph = graph.directed(sources={f.sources}, sinks={f.sinks}{more})")
     out.append("The vessels are drawn with smooth walls. All numbers come from the graph itself.")
     text = "\n".join(out)
     return text + ("\n\nThe same in Python:\n\n" + "\n".join(code) + "\n" if len(code) > 1 else "\n")
@@ -133,7 +146,7 @@ def page(session, title: str = "", notes: str = "", image: bool = True) -> bytes
     with session._lock:
         if session.graph is None:
             raise ValueError("there is no graph to share")
-        drawing, about, graph, vessels = session.drawing, dict(session.about), session.graph, session.vessels
+        drawing, about, graph, flow = session.drawing, dict(session.about), session.graph, session.flow
         names = [n for n in session.layers if image or session.layers[n][1].pyramid.threshold is not None]
         layers = {n: _small(session, n, _MAP if session.layers[n][1].pyramid.threshold is not None else _IMAGE)
                   for n in names}  # fmt: skip
@@ -148,6 +161,9 @@ def page(session, title: str = "", notes: str = "", image: bool = True) -> bytes
     for k, v in drawing.items():
         if isinstance(v, bytes):
             data[f"graph/{k}"] = v
+    if flow:
+        for k, v in session.flow_drawing.items():
+            data[f"flow/{k}"] = json.dumps(v).encode() if k == "info" else v
     many = 2 * _TRIANGLES
     for detail in _DETAIL:
         # try a few tiles first, because all of them may be far too many
@@ -164,10 +180,11 @@ def page(session, title: str = "", notes: str = "", image: bool = True) -> bytes
         if many <= 1.3 * _TRIANGLES:
             data.update({f"mesh/{t}": m for t, m in enumerate(meshes) if _triangles(m)})
             break
-    data["export/vessels"] = measure.vessel_table(graph, vessels).encode()
+    data["export/vessels"] = session.export("vessels")[1]
     if graph.n_nodes < 300_000:
         data["export/csv"] = session.export("csv")[1]
-    state = dict(busy=None, error=None, notes=[], choice=None, source=source, layers=ids, graph=1)
+    state = dict(busy=None, error=None, notes=[], choice=None, source=source, layers=ids, graph=1,
+                 flow=2 if flow else None, proposal=None)  # fmt: skip
     shown = dict(
         title=title.strip() or source["name"], notes=notes.strip(), method=method(session), version=__version__,
         stem=session.stem, exports=[k[7:] for k in data if k.startswith("export/")],

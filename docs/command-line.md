@@ -82,6 +82,7 @@ Each has its own `--help`.
 |---|---|
 | `vascgraph app [FILE]` | Opens the browser interface |
 | `vascgraph check` | Tests the installation. `--segment` includes finding vessels, with the model given as `--model` |
+| `vascgraph flow GRAPH [OUTPUT]` | Sets sources and sinks, and saves a directed graph |
 | `vascgraph samples` | Lists the [sample scans](samples.md) |
 | `vascgraph demo [SAMPLE] [FOLDER]` | Makes the graph of a sample. `--model` sets the model for raw ones, and `--view` shows the result |
 | `vascgraph batch SCANS --out FOLDER` | Does many scans |
@@ -104,6 +105,32 @@ vascgraph batch scans --out results --segment vesselfm
 
 It ends with 1 when a scan failed.
 
+## vascgraph flow
+
+```
+vascgraph flow GRAPH [OUTPUT] [options]
+```
+
+sets where blood enters and leaves a saved graph, and saves the [directed graph](flow.md). Without `OUTPUT` it only lists the sources
+and sinks. The output can be the input of the next run: its sources and sinks stay until you change them.
+
+| Option | Meaning |
+|---|---|
+| `--ends` | List all vessel ends with their node numbers, the widest first |
+| `--suggest` | Suggest sources and sinks from the widths of the vessel ends |
+| `--vessels KIND` | What the scan shows, for the suggestions: `arteries`, `veins` or `both`. `both` unless you change it |
+| `--ask-ai` | Ask an AI model instead. It sends measurements of the graph to Anthropic, and needs your own paid key in `ANTHROPIC_API_KEY` and the `ai` extra. See [Ask AI](browser.md#ask-ai) |
+| `--about TEXT` | What the AI should know about the scan |
+| `--source NODES`, `--sink NODES` | Blood enters or leaves at these nodes, such as `12,57`. `tree1` means all ends of that tree of wide vessels |
+| `--remove NODES` | These are no source or sink. `all` removes every one |
+| `--others ROLE` | Make all other vessel ends a `source` or a `sink` |
+| `--levels-from NAME` | Count the branching levels from the `sources` or the `sinks` |
+| `--largest-part` | Keep only the largest connected part. The node numbers are then those of that part |
+| `--all` | Print every line of a long list |
+| `--quiet` | Print nothing but errors |
+
+They are applied in this order: `--remove`, the suggestions, `--source` and `--sink`, `--others`.
+
 ## vascgraph app
 
 ```
@@ -123,6 +150,7 @@ opens the [browser interface](browser.md), with a volume or a saved graph when y
 
 | Name | Meaning |
 |---|---|
+| `ANTHROPIC_API_KEY` | Your key for `--ask-ai` and the Ask AI button |
 | `VASCGRAPH_CACHE` | Folder for the weights of the segmentation models |
 | `TMPDIR` (on Windows, `TEMP`) | Folder for temporary files, which can be as large as the unpacked volume |
 | `OMP_WAIT_POLICY` | How threads wait for each other. VascGraph lets them sleep unless you set this |

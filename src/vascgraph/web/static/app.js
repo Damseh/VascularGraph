@@ -1,5 +1,5 @@
 // The page: opens files, runs the pipeline and connects the controls to the 3D view and the slices.
-import { Scene, RAMP as ramp, rampCss } from './scene.js';
+import { Scene, RAMP as ramp, rampCss, LEVELS, MARKS } from './scene.js';
 import { Slices } from './slices.js';
 import { shared, has, text, answer } from './shared.js';
 
@@ -7,7 +7,7 @@ const $ = id => document.getElementById(id);
 const chosen = name => document.querySelector(`input[name="${name}"]:checked`)?.value;
 const choose = (name, value) => { const e = document.querySelector(`input[name="${name}"][value="${value}"]`); if (e) e.checked = true };
 const STAGES = { download: 'Downloading the model', segment: 'Finding vessels', loading: 'Reading the volume' };
-let about = {}, state = {}, layers = {}, graph = null, lastOpen = null, again = null, started = 0, stage = '', crop = [0, 0, 0, 1, 1, 1], seen = { raw: null, map: null, graph: null };
+let about = {}, state = {}, layers = {}, graph = null, lastOpen = null, again = null, started = 0, stage = '', crop = [0, 0, 0, 1, 1, 1], seen = { raw: null, map: null, graph: null, flow: null, proposal: null }, flow = null;
 
 async function ask(path, body) {
   if (shared) return answer(path, body);
@@ -28,7 +28,7 @@ const facts = (id, rows) => $(id).replaceChildren(...rows.flatMap(([k, v]) => { 
 // ---- views
 let scene;
 try {
-  scene = new Scene($('space'), { fetchBricks: (id, list) => bytes(`api/bricks/${id}`, list), onPick: hit => pickVessel(hit), onView: () => scaleBar(), onWall: null,
+  scene = new Scene($('space'), { fetchBricks: (id, list) => bytes(`api/bricks/${id}`, list), onPick: (hit, at) => picked(hit, at), onView: () => { scaleBar(); placeLabels() }, onWall: null,
     fetchWall: async (id, tile, detail) => shared ? { bytes: has(`mesh/${tile}`) ? await bytes(`api/mesh/${id}/${tile}`) : new ArrayBuffer(24), last: true } : { bytes: await bytes(`api/mesh/${id}/${tile}/${detail}`) } });
 } catch {
   $('empty').textContent = 'The 3D view needs WebGL 2. Turn on hardware acceleration in this browser, or use a current Chrome, Edge, Firefox or Safari.';
@@ -73,7 +73,7 @@ async function follow(now) {
   } else stage = '';
   show('work', !!busy);
   kindChanged();
-  for (const id of ['pick-file', 'pick-folder', 'browse', 'sample', 'spacing-apply', 'mask-pick', 'mask-browse', 'mask-apply', 'mask-off', 'nodes-every', 'largest', 'smooth', 'share-open', 'save-all']) $(id).disabled = !!busy;
+  for (const id of ['pick-file', 'pick-folder', 'browse', 'sample', 'spacing-apply', 'mask-pick', 'mask-browse', 'mask-apply', 'mask-off', 'nodes-every', 'largest', 'smooth', 'share-open', 'save-all', 'suggest', 'ask-ai']) $(id).disabled = !!busy;
   if (now.error !== before.error || busy !== before.busy && !busy) fail(now.error);
   if (JSON.stringify(now.notes) !== JSON.stringify(before.notes)) $('notes').replaceChildren(...now.notes.map(t => { const p = document.createElement('p'); p.className = 'note'; p.textContent = t; return p }));
   if (now.choice && JSON.stringify(now.choice) !== JSON.stringify(before.choice)) askChoice(now.choice);
@@ -87,7 +87,10 @@ async function follow(now) {
   }
   if (fresh) { choose('layer', 'raw'); setCropAll(); aim(); looks() }
   if (now.graph !== seen.graph) { seen.graph = now.graph; await loadGraph(); if (fresh || !layers.raw) aim(); if (graph) choose('layer', 'none'); if (graph?.box && crop.some((v, k) => v !== (k > 2 ? 1 : 0))) scene?.frame(graph.box) }
-  if (fresh || now.graph !== before.graph || JSON.stringify(now.layers) !== JSON.stringify(before.layers)) refresh();
+  if (now.flow !== seen.flow) { seen.flow = now.flow; await loadFlow() }
+  if (now.proposal !== seen.proposal) { seen.proposal = now.proposal; if (now.proposal > (now.flow || 0)) await showProposal() }
+  if (busy !== before.busy) marksChanged();
+  if (fresh || now.flow !== before.flow || now.graph !== before.graph || JSON.stringify(now.layers) !== JSON.stringify(before.layers)) refresh();
 }
 
 function aim() {
@@ -112,7 +115,7 @@ function refresh() {
   show('plane', flat); show('space', !flat); show('graph-toggle', !!graph); show('graph-display', !!graph); show('graph-3d', !flat); show('smooth-row', $('drawn').value === 'smooth' && !shared); show('style', !flat);
   show('volume-display', !!layer && (!flat || !layer.is_map)); show('levels', !layer?.is_map); show('see', !flat); show('crop-display', !flat);
   $('help').textContent = flat ? 'Scroll to move through the slices, drag to move the picture. ' + ($('drawn').value === 'smooth' ? 'Lines show the smooth vessel walls.' : 'Circles show the vessels of the graph and their radius.') : 'Drag to turn, scroll to zoom, Shift and drag to move. Click a vessel to measure it, double-click to go to it.'; show('bar', !flat && any && !!unitOf()); show('legend', !!graph && !flat && $('colour').value === 'radius' && $('graph-on').checked);
-  show('result', !!graph); show('save-map', !!layers.map);
+  show('level-legend', !!flow && !flat && $('colour').value === 'level' && $('graph-on').checked); show('flow-display', !!flow); $('colour-level').disabled = !flow; show('labels', $('graph-on').checked); show('result', !!graph); show('save-map', !!layers.map);
   if (scene && scene.layer !== layer) { scene.setLayer(layer); looks() }
   const under = layer || layers.raw;
   slices.graph = graph; slices.links = graph?.sets.exact?.fine; slices.showGraph = $('graph-on').checked;
@@ -263,16 +266,18 @@ async function nodesShown() {
 }
 async function loadGraph() {
   pickVessel(null);
-  if (seen.graph === null) { graph = null; scene?.setGraph(null); return }
+  if (seen.graph === null) { graph = null; flow = null; marks.clear(); scene?.setGraph(null); marksChanged(); return }
   const id = seen.graph, info = await get('api/graph/info');
-  const [junctions, ends, table, partOf] = await Promise.all(['junctions', 'ends', 'vessels', 'parts'].map(n => bytes(`api/graph/${n}`)));
+  const [junctions, ends, table, partOf, endNodes] = await Promise.all(['junctions', 'ends', 'vessels', 'parts', 'end_nodes'].map(n => bytes(`api/graph/${n}`)));
   if (seen.graph !== id) return;
   const s = state.source, scale = s.spacing ? 1 / Math.min(...s.spacing) : info.scale;
-  graph = { ...info, id, sets: {}, tileSide: info.tile_side, partOf: new Uint32Array(partOf), junctions: new Float32Array(junctions), ends: new Float32Array(ends), table: new Float32Array(table) };
+  graph = { ...info, id, sets: {}, tileSide: info.tile_side, partOf: new Uint32Array(partOf), junctions: new Float32Array(junctions), ends: new Float32Array(ends), table: new Float32Array(table), endNodes: new Uint32Array(endNodes) };
+  keepMarks();
+  if (!showsSet) { showsSet = true; $('shows').value = info.unit === 'mm' ? 'arteries' : 'both' }
   graph.range = info.radius_range.map(r => r * scale);
   await loadSet(graph);
   if (seen.graph !== id) return;
-  scene?.setGraph(graph);
+  scene?.setGraph(graph); showFlow(); marksChanged();
   for (const n of ['junctions', 'ends']) scene?.setMarks(n, $(n).checked);
   if ($('nodes').checked) nodesShown();
   $('nodes-every').value = info.node_spacing === null ? '' : [...$('nodes-every').options].some(o => o.value === String(info.node_spacing)) ? String(info.node_spacing) : 'own';
@@ -292,11 +297,170 @@ function histogram({ edges, counts }, unit) {
   svg.replaceChildren(...counts.map((c, i) => { const b = tag('rect', { x: i * w / n + .5, width: w / n - 1, y: 96 - c / top * 92, height: c / top * 92 }); b.append(tag('title', {}, `${number(edges[i])} to ${number(edges[i + 1])} ${unit}: length ${number(c)} ${unit}`)); return b }), tag('line', { x1: 0, x2: w, y1: 96.5, y2: 96.5 }), tag('text', { x: 0, y: 113 }, '0'), tag('text', { x: w, y: 113, 'text-anchor': 'end' }, n ? `radius ${number(edges[n])} ${unit}` : ''));
 }
 function pickVessel(hit) {
-  show('vessel', !!hit); scene?.setChosen(hit?.vessel);
+  show('vessel', !!hit); scene?.setChosen(hit?.vessel); if (!hit) choosePlace(null);
   if (!hit) return;
   const [length, radius, volume, bend] = graph.table.subarray(hit.vessel * 4, hit.vessel * 4 + 4), u = unitName(graph.unit);
   $('vessel-name').textContent = `Vessel ${hit.vessel}`;
-  facts('vessel-numbers', [[`Length (${u})`, number(length)], [`Mean radius (${u})`, number(radius)], [`Volume (${u}³)`, number(volume)], ['Tortuosity', bend < 1e30 ? number(bend) : 'closed loop'], ['Connected part', hit.part + 1]]);
+  facts('vessel-numbers', [[`Length (${u})`, number(length)], [`Mean radius (${u})`, number(radius)], [`Volume (${u}³)`, number(volume)], ['Tortuosity', bend < 1e30 ? number(bend) : 'closed loop'], ['Connected part', hit.part + 1], ...flow ? [['Branching level', flow.levels[hit.vessel] || 'not reached'], ...Number.isFinite(flow.shares[hit.vessel]) ? [['Share of the blood', `${number(+(flow.shares[hit.vessel] * 100).toPrecision(2))}%`]] : []] : []]);
+}
+// ---- sources and sinks
+// marks: what the user is choosing, by node number. flow: the directed graph that was made from them.
+const marks = new Map(), ROLES = { source: 'Source', sink: 'Sink' };
+let showsSet = false, chosenNode = null, usedMarks = '[]', madeMarks = new Map(), labels = [];
+const markKey = () => JSON.stringify([...marks.values()].filter(m => m.role).map(m => [m.node, m.role]).sort((a, b) => a[0] - b[0]));
+const byRole = role => [...marks.values()].filter(m => m.role === role);
+const endAt = i => ({ node: graph.endNodes[2 * i], vessel: graph.endNodes[2 * i + 1], at: [...graph.ends.subarray(4 * i, 4 * i + 3)], r: graph.ends[4 * i + 3] });
+const allEnds = () => graph.list ||= Array.from({ length: graph.endNodes.length / 2 }, (_, i) => endAt(i));
+const endOf = node => (graph.byNode ||= new Map(allEnds().map(e => [e.node, e]))).get(node);
+const placeKey = at => at.map(v => v.toFixed(2)).join();
+
+function keepMarks() { // other nodes or parts are shown now: find the same places in the new graph
+  const at = new Map(allEnds().map(e => [placeKey(e.at), e])), old = [...marks.values()];
+  marks.clear(); chosenNode = null;
+  for (const m of old) { const e = at.get(placeKey(m.at)); if (e) marks.set(e.node, { ...m, ...e }) }
+}
+function setRole(node, role, more = {}) { // role: source, sink, or null for undecided
+  const e = marks.get(node) || endOf(node);
+  if (e) marks.set(node, { ...e, ...more, role });
+}
+function names() { // Source 1, Source 2, Sink 1: the widest first
+  for (const role of ['source', 'sink', null]) byRole(role).sort((a, b) => b.r - a.r || a.node - b.node).forEach((m, i) => { m.name = role ? `${ROLES[role]} ${i + 1}` : `Undecided ${i + 1}`; m.kind = role || 'unsure' });
+}
+function choosePlace(node, go = false) {
+  const before = chosenNode; chosenNode = node;
+  const m = node === null ? null : marks.get(node) || endOf(node);
+  scene?.replaceMarks('target', m ? [...m.at, m.r] : []);
+  if (go && m) scene?.goTo(m.at, m.r);
+  show('end', !!m && !shared);
+  if (m) { $('end-name').textContent = marks.get(node)?.name || 'Open end near your click'; choose('end-role', marks.get(node)?.role || '') }
+  if (before !== node) drawList();
+}
+function marksChanged() { // redraw everything that shows the marks
+  names();
+  const count = r => byRole(r).length, [s, k, u] = [count('source'), count('sink'), count(null)], key = markKey(), changed = key !== usedMarks || !!flow && $('levels-from').value !== flow.levels_from && s && k;
+  for (const [kind, role] of [['source', 'source'], ['sink', 'sink'], ['unsure', null]]) scene?.replaceMarks(kind, graph ? byRole(role).flatMap(m => [...m.at, m.r]) : []);
+  choosePlace(marks.has(chosenNode) || !$('vessel').hidden ? chosenNode : null);
+  const words = [[s, 'source'], [k, 'sink'], [u, 'undecided']].filter(([n]) => n).map(([n, w]) => `${n.toLocaleString()} ${w}${n > 1 && w !== 'undecided' ? 's' : ''}`);
+  $('marks-head').textContent = words.join(', '); show('marks-head', marks.size > 0); show('marks', marks.size > 0);
+  show('flow-change', !shared && (marks.size > 0 || !!flow)); show('from-row', s > 0 && k > 0); show('others', s + k > 0);
+  show('labels-row', marks.size > 0); show('photo-labels-row', marks.size > 0);
+  $('direct').textContent = !flow ? 'Make the directed graph' : s + k ? 'Make the directed graph again' : 'Remove the directions';
+  $('direct').disabled = !!state.busy || !changed; $('marks-undo').disabled = !!state.busy || key === usedMarks && !u; show('marks-undo', !!flow);
+  $('direct-note').textContent = [flow && changed ? 'The view and the files still show the directions made before your changes.' : flow ? 'Up to date. Change a role above to make it again.' : !(s + k) && marks.size ? 'Set at least one end to source or sink.' : '', u && s + k ? `Undecided ends are not used.` : ''].filter(Boolean).join(' ');
+  show('direct-note', !!$('direct-note').textContent);
+  drawList(); drawLabels();
+}
+function drawList() {
+  const u = graph ? unitName(graph.unit) : '', order = { source: 0, unsure: 1, sink: 2 };
+  const all = [...marks.values()].sort((a, b) => order[a.kind] - order[b.kind] || b.r - a.r || a.node - b.node), most = 300;
+  const shown = all.filter((m, i) => i < most || m.node === chosenNode);
+  const top = $('marks').scrollTop;
+  $('marks').replaceChildren(...shown.map(m => {
+    const li = document.createElement('li'), name = document.createElement('button'), dot = document.createElement('i'), why = document.createElement('p');
+    dot.className = `dot ${m.kind}`; name.type = 'button'; name.className = 'mark-name'; name.append(dot, m.name); name.title = 'Show it in the 3D view';
+    li.classList.toggle('chosen', m.node === chosenNode); li.dataset.node = m.node;
+    li.onclick = e => { if (!e.target.closest('select,button:not(.mark-name)')) { choose('view', '3d'); refresh(); pickVessel(null); choosePlace(m.node, true) } };
+    why.textContent = [`Node ${m.node}, radius ${number(m.radius ?? m.r / (graph.scale || 1))} ${u}`, [m.role && m.confidence && `${m.confidence} confidence`, m.why].filter(Boolean).join(': ')].filter(Boolean).map(t => t[0].toUpperCase() + t.slice(1)).join('. ');
+    li.append(name);
+    if (!shared) {
+      const s = document.createElement('select'); s.setAttribute('aria-label', `Role of ${m.name}`);
+      s.append(new Option('Source', 'source'), new Option('Sink', 'sink')); if (!m.role) s.add(new Option('Undecided', 'unsure'), 0); s.add(new Option('Remove', 'none')); s.value = m.kind;
+      s.onchange = () => { if (s.value === 'none') marks.delete(m.node); else setRole(m.node, s.value, { why: 'set by hand', confidence: null }); marksChanged() };
+      li.append(s);
+    }
+    li.append(why);
+    const same = m.role && m.tree ? all.filter(o => o.tree === m.tree && o.role !== m.role) : [];
+    if (same.length && !shared) { const b = document.createElement('button'); b.type = 'button'; b.textContent = `Also ${ROLES[m.role].toLowerCase()} for ${same.length} other end${same.length > 1 ? 's' : ''} of this wide vessel tree`; b.onclick = () => { for (const o of same) setRole(o.node, m.role, { why: `same tree as ${m.name}`, confidence: null }); marksChanged() }; li.append(b) }
+    return li;
+  }), ...all.length > shown.length ? [Object.assign(document.createElement('li'), { textContent: `and ${(all.length - shown.length).toLocaleString()} more thin ends` })] : []);
+  $('marks').scrollTop = top;
+  const li = $('marks').querySelector('.chosen'); if (li) li.scrollIntoView({ block: 'nearest' });
+}
+function drawLabels() { // names in the 3D view; with many sinks, only those of the widest
+  let left = 40;
+  const some = $('labels-on').checked && graph ? [...byRole('source'), ...byRole(null), ...byRole('sink').sort((a, b) => b.r - a.r)].filter(m => m.node === chosenNode || left-- > 0) : [];
+  labels = some.map(m => { const e = document.createElement('span'); e.className = m.kind; e.textContent = m.name; e.classList.toggle('chosen', m.node === chosenNode); return { m, e } });
+  $('labels').replaceChildren(...labels.map(l => l.e)); placeLabels();
+}
+function placeLabels() {
+  const taken = []; // a label that would cover an earlier one is left out; sources come first
+  for (const l of [...labels].sort((a, b) => (b.m.node === chosenNode) - (a.m.node === chosenNode))) {
+    const p = scene?.place(l.m.at), x = p?.[0] + 10, y = p?.[1] - 26, w = l.e.textContent.length * 7 + 16;
+    l.e.hidden = !p || taken.some(t => Math.abs(t[1] - y) < 20 && x < t[0] + t[2] && t[0] < x + w);
+    if (!l.e.hidden) { taken.push([x, y, w]); l.e.style.transform = `translate(${x}px,${y}px)` }
+    l.e.classList.toggle('chosen', l.m.node === chosenNode);
+  }
+}
+function picked(hit, [x, y]) { // a click in the 3D view: a mark, or a vessel and its nearest open end
+  let best = 14, mark = null;
+  if ($('graph-on').checked) for (const m of marks.values()) { const p = scene.place(m.at), d = p ? Math.hypot(p[0] - x, p[1] - y) : 1e9; if (d < best) { best = d; mark = m } }
+  if (mark) { const v = mark.vessel ?? hit?.vessel; if (v !== undefined) pickVessel({ vessel: v, part: graph.partOf[v] }); choosePlace(mark.node); return }
+  pickVessel(hit);
+  if (!hit) return;
+  const near = allEnds().filter(e => e.vessel === hit.vessel).map(e => [Math.hypot(...e.at.map((v, k) => v - hit.point[k])), e]).sort((a, b) => a[0] - b[0])[0];
+  choosePlace(near ? near[1].node : null);
+}
+for (const e of document.querySelectorAll('input[name=end-role]')) e.onchange = () => { if (e.value) setRole(chosenNode, e.value, { why: 'set by hand', confidence: null }); else marks.delete(chosenNode); marksChanged() };
+const say = text => { $('flow-note').textContent = text; show('flow-note', !!text) };
+$('suggest').onclick = async () => {
+  fail(''); say('');
+  try {
+    const kind = $('shows').value, found = await get(`api/openings?vessels=${kind}`);
+    marks.clear();
+    for (const o of found) setRole(o.node, o.role, { why: o.reason, confidence: o.confidence, tree: kind === 'both' ? o.tree : null, radius: o.radius });
+    say(!found.length ? 'No likely openings were found. Click a vessel in the 3D view near its open end.' : kind === 'both' ? 'These wide ends belong to arteries or veins, and the shape cannot tell which. Set each one to source or sink.' : 'These are suggestions from the vessel widths. Check them in the list, and click a name to see the place.');
+    marksChanged();
+  } catch (e) { fail(e.message) }
+};
+const others = role => { const word = ROLES[role].toLowerCase(); for (const e of allEnds()) if (!marks.get(e.node)?.role) setRole(e.node, role, { why: `set with all other ends`, confidence: null }); say(`All other ends are ${word}s now.`); marksChanged() };
+$('others-sink').onclick = () => others('sink'); $('others-source').onclick = () => others('source');
+$('marks-clear').onclick = () => { marks.clear(); say(''); marksChanged() };
+$('marks-undo').onclick = () => { say(''); takeMarks(); marksChanged() };
+$('levels-from').onchange = marksChanged; $('labels-on').onchange = drawLabels;
+$('direct').onclick = () => { say(''); const list = role => byRole(role).map(m => m.node), sources = list('source'), sinks = list('sink'); order('api/direct', { sources, sinks, levels_from: sources.length && sinks.length ? $('levels-from').value : null, notes: [...marks.values()].filter(m => m.role).map(m => ({ node: m.node, reason: m.why, confidence: m.confidence })) }) };
+
+function takeMarks() { // the marks of the directed graph, with the reasons that are saved in it
+  const old = new Map([...madeMarks, ...marks]);
+  marks.clear();
+  for (const m of flow?.marks || []) marks.set(m.node, { tree: old.get(m.node)?.tree, radius: old.get(m.node)?.radius, ...m, vessel: endOf(m.node)?.vessel });
+  if (flow) $('levels-from').value = flow.levels_from;
+}
+async function loadFlow() {
+  const id = seen.flow, first = !flow;
+  if (id === null) { flow = null; usedMarks = '[]'; madeMarks = new Map() } else {
+    const [info, ...data] = await Promise.all([get('api/flow/info'), ...['levels', 'shares', 'arrows', 'arrow_levels', 'estimates', 'estimate_levels'].map(n => bytes(`api/flow/${n}`))]);
+    if (seen.flow !== id) return;
+    flow = { ...info, levels: new Uint32Array(data[0]), shares: new Float32Array(data[1]), arrows: new Float32Array(data[2]), arrowLevels: new Uint32Array(data[3]), estimates: new Float32Array(data[4]), estimateLevels: new Uint32Array(data[5]) };
+    flow.top = Math.max(1, info.levels); takeMarks(); usedMarks = markKey(); madeMarks = new Map(marks);
+    $('most').max = flow.top; $('most').value = flow.top;
+    if (first) $('colour').value = 'level';
+  }
+  if (!flow && $('colour').value === 'level') $('colour').value = 'radius';
+  scene?.setColouring($('colour').value);
+  showFlow(); pickVessel(null); marksChanged();
+}
+function showFlow() {
+  if (!graph) return;
+  scene?.setFlow(flow); scene?.setArrows($('arrows').checked); mostShown();
+  show('flow-numbers', !!flow); if (!flow) return;
+  const share = v => `${number(+(v * 100).toPrecision(3))}%`, dead = flow.reached_share - flow.carries_share;
+  facts('flow-numbers', [['Branching levels', flow.top], ['Vessel length reached', share(flow.reached_share)], ['Direction certain', share(flow.certain_share)], ...dead > .0005 ? [['Dead ends, without flow', share(dead)]] : []]);
+  $('level-legend').replaceChildren(document.createTextNode(flow.top > 8 ? 'Branching level (colours repeat after 8)' : 'Branching level'), document.createElement('div'));
+  $('level-legend').lastChild.append(...LEVELS.slice(0, flow.top).map((c, i) => { const s = document.createElement('span'), b = document.createElement('i'); b.style.background = c; s.append(b, levelNames(i)); return s }));
+}
+const levelNames = i => { const all = []; for (let n = i + 1; n <= flow.top; n += 8) all.push(n); return all.length > 2 ? `${all[0]}, ${all[1]}…` : all.join(', ') };
+function mostShown() { const n = +$('most').value; $('most-out').textContent = !flow || n >= flow.top ? 'all' : n === 1 ? 'only 1' : `1 to ${n}`; scene?.setMost(!flow || n >= flow.top ? 0xffffffff : n) }
+$('most').oninput = mostShown; $('arrows').onchange = () => scene?.setArrows($('arrows').checked);
+
+$('ask-ai').onclick = () => { show('ai-missing', !about.ai); show('ai-key-set', !!about.ai_key); $('ai-key').required = !about.ai_key; $('ai-ok').disabled = !about.ai; $('ai').showModal() };
+$('ai').onsubmit = e => { if (e.submitter?.value === 'ok') { say(''); order('api/ask-ai', { vessels: $('shows').value, about: $('ai-about').value, key: $('ai-key').value }) } };
+async function showProposal() {
+  if (seen.proposal === null) return;
+  const p = await get('api/proposal'); if (!p) return;
+  marks.clear();
+  for (const o of p.openings) setRole(o.node, o.role, { why: o.reason, confidence: o.confidence });
+  if (p.rest !== 'neither') for (const e of allEnds()) if (!marks.has(e.node)) setRole(e.node, p.rest, { why: 'set with all other ends by the AI', confidence: null });
+  say(`Proposal of the AI, for you to check: ${p.summary} (${p.tokens.toLocaleString()} tokens used)`); marksChanged();
 }
 $('vessel-close').onclick = () => pickVessel(null);
 async function download(what) {
@@ -353,6 +517,15 @@ $('photo').onsubmit = async e => {
     const k = c.width / $('space').clientWidth, white = chosen('back') === 'white', bar = barLength(), u = unitOf();
     g.fillStyle = white ? '#17191f' : '#eceef2'; g.font = `${15 * k}px system-ui, sans-serif`; g.textBaseline = 'alphabetic';
     if ($('photo-bar').checked && bar) { const w = bar.pixels * k, x = c.width - 24 * k - w, y = c.height - 24 * k; g.fillRect(x, y, w, 4 * k); g.textAlign = 'center'; g.fillText(`${number(bar.length)} ${u}`, x + w / 2, y - 8 * k) }
+    if ($('photo-labels').checked && $('graph-on').checked) for (const m of [...marks.values()].filter(m => labels.some(l => l.m === m && !l.e.hidden))) {
+      const p = scene.place(m.at, $('space').clientWidth, $('space').clientHeight, 0); if (!p) continue;
+      const tone = MARKS[m.kind === 'source' && white ? 'white' : 'black'][m.kind], ink = g.fillStyle; g.save(); g.font = `600 ${12 * k}px system-ui, sans-serif`; const w = g.measureText(m.name).width + 14 * k, x = (p[0] + 10) * k, y = (p[1] - 26) * k;
+      g.fillStyle = tone; g.strokeStyle = '#111318'; g.lineWidth = k; g.beginPath(); g.roundRect(x, y, w, 20 * k, 9 * k); g.fill(); g.stroke(); g.fillStyle = m.kind === 'source' && white ? '#fff' : '#111318'; g.textAlign = 'left'; g.fillText(m.name, x + 7 * k, y + 14.5 * k); g.restore(); g.fillStyle = ink;
+    }
+    if ($('photo-legend').checked && flow && $('graph-on').checked && $('colour').value === 'level') {
+      const ink = g.fillStyle, y = c.height - 34 * k; g.font = `${13 * k}px system-ui, sans-serif`; g.textAlign = 'left'; g.fillText($('level-legend').firstChild.data, 24 * k, y - 8 * k); g.textAlign = 'center';
+      LEVELS.slice(0, flow.top).forEach((tone, i) => { g.fillStyle = tone; g.fillRect((24 + 42 * i) * k, y, 38 * k, 10 * k); g.fillStyle = ink; g.fillText(levelNames(i), (43 + 42 * i) * k, y + 26 * k) });
+    }
     if ($('photo-legend').checked && graph && $('graph-on').checked && $('colour').value === 'radius') {
       const y = c.height - 30 * k, w = 140 * k, low = $('legend-low').textContent, x = 24 * k, fill = g.createLinearGradient(x, 0, x + w, 0); ramp.forEach((c, i) => fill.addColorStop(i / (ramp.length - 1), c));
       const ink = g.fillStyle; g.fillStyle = fill; g.fillRect(x, y, w, 10 * k); g.fillStyle = ink; g.textAlign = 'left'; g.fillText(low, x, y - 8 * k); g.textAlign = 'right'; g.fillText(number(graph.radius_range[1]), x + w, y - 8 * k); g.textAlign = 'left'; g.fillText(`radius (${u})`, x + w + 10 * k, y + 10 * k);

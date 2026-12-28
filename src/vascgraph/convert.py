@@ -31,6 +31,13 @@ def pandas_tables(graph):
     nodes["radius"], nodes["degree"], nodes["part"] = graph.radii, graph.degrees, graph.parts
     edges = pd.DataFrame(graph.edges, columns=["a", "b"])
     edges["length"], edges["vessel"] = graph.edge_lengths, v["link"].astype(int)
+    of_nodes, of_edges = graph._columns()
+    for name, values in of_nodes.items():
+        nodes[name] = values
+    for name, values in of_edges.items():
+        edges[name] = values
+    if of_edges:
+        edges = edges.rename(columns={"a": "from", "b": "to"})
     table = pd.DataFrame({k: v[k] for k in ("length", "radius", "volume", "tortuosity", "links")})
     table = table.rename(columns={"radius": "mean_radius"})
     for t, name in ((nodes, "node"), (edges, "edge"), (table, "vessel")):
@@ -43,7 +50,9 @@ def scipy_matrix(graph):
     from scipy.sparse import csr_matrix
 
     a, b = graph.edges.T
-    rows, cols, d = np.concatenate([a, b]), np.concatenate([b, a]), np.tile(graph.edge_lengths, 2)
+    rows, cols, d = a, b, graph.edge_lengths
+    if not graph._columns()[1]:  # without directions, both ways
+        rows, cols, d = np.concatenate([a, b]), np.concatenate([b, a]), np.tile(d, 2)
     order = np.lexsort((d, cols, rows))  # of two links between the same nodes, the shorter one counts
     rows, cols, d = rows[order], cols[order], d[order]
     first = np.ones(len(rows), bool)
@@ -64,12 +73,26 @@ def from_networkx(cls, g, unit):
         positions.append([float(v) for v in p])
         radii.append(float(a.get("radius", a.get("r", 0.0))))
     edges = [(number[a], number[b]) for a, b in g.edges()]
-    return cls(positions, radii, edges, unit or str(g.graph.get("unit", "voxel")))
+    info = {}
+    for name in ("source", "sink"):
+        nodes = [number[n] for n, a in g.nodes(data=True) if a.get("role") == name]
+        if nodes:
+            info[name + "s"] = nodes
+    return cls(positions, radii, edges, unit or str(g.graph.get("unit", "voxel")), info)
 
 
 def write_vtp(graph, path: Path):
-    """VTK PolyData: one line for each vessel."""
-    if graph.n_edges:
+    """VTK PolyData: one line for each vessel, which runs with the blood when the direction is known."""
+    from .flow import DirectedGraph, directed_paths
+
+    of_nodes, of_lines = {}, {}
+    if isinstance(graph, DirectedGraph):
+        path_nodes, start, row = directed_paths(graph)
+        of_nodes, of_edges = graph._columns()
+        role = of_nodes.pop("role")
+        of_nodes["role"] = np.where(role == "source", 1, np.where(role == "sink", -1, 0))
+        of_lines = {name: values[row] for name, values in of_edges.items()}
+    elif graph.n_edges:
         path_nodes, start = core.vessel_paths(graph.n_nodes, np.ascontiguousarray(graph.edges))
     else:
         path_nodes, start = np.zeros(0, int), np.zeros(1, int)
@@ -88,14 +111,21 @@ def write_vtp(graph, path: Path):
         text = base64.b64encode(len(raw).to_bytes(8, "little") + raw).decode()
         return f'<DataArray type="{kind}" Name="{name}" NumberOfComponents="{n}" format="binary">{text}</DataArray>'
 
+    def arrays(columns):
+        return "".join(
+            array(name, values, "Float32" if values.dtype.kind == "f" else "Int64")
+            for name, values in columns.items()
+        )
+
     path.write_text(
         '<?xml version="1.0"?>\n<VTKFile type="PolyData" version="1.0" byte_order="LittleEndian" header_type="UInt64">'
         f'<PolyData><Piece NumberOfPoints="{graph.n_nodes}" NumberOfVerts="0" NumberOfLines="{n}" '
         'NumberOfStrips="0" NumberOfPolys="0">\n'
         f"<Points>{array('Points', graph.positions, 'Float32', 3)}</Points>\n"
         f'<PointData Scalars="radius">{array("radius", graph.radii, "Float32")}'
-        f"{array('degree', graph.degrees, 'Int64')}</PointData>\n"
-        f"<CellData>{array('length', length, 'Float32')}{array('mean_radius', radius, 'Float32')}</CellData>\n"
+        f"{array('degree', graph.degrees, 'Int64')}{arrays(of_nodes)}</PointData>\n"
+        f"<CellData>{array('length', length, 'Float32')}{array('mean_radius', radius, 'Float32')}"
+        f"{arrays(of_lines)}</CellData>\n"
         f"<Lines>{array('connectivity', path_nodes, 'Int64')}{array('offsets', start[1:], 'Int64')}</Lines>\n"
         "</Piece></PolyData></VTKFile>\n",
         encoding="utf-8",
@@ -113,8 +143,10 @@ def write_swc(graph, path: Path):
     lines = [f"# vessel graph written by vascgraph, lengths in {unit}", "# id type x y z radius parent"]
     row = {}
     p, r = graph.positions * scale, graph.radii * scale
-    # start each part at a vessel end when it has one
-    for root in np.argsort(graph.degrees != 1, kind="stable").tolist():
+    # start at the sources, or at the trunk of a vein, and otherwise at a vessel end when the part has one
+    late = (graph.degrees != 1).astype(int)
+    late[graph.sinks if graph.info.get("levels_from") == "sinks" else graph.sources] = -1
+    for root in np.argsort(late, kind="stable").tolist():
         if root in row:
             continue
         stack = [(root, -1)]

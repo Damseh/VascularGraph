@@ -13,19 +13,24 @@ import threading
 import warnings
 import weakref
 import zipfile
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 
-from .. import extraction
+from .. import assistant, extraction
 from .. import io as files
+from ..flow import DirectedGraph, check_marks, check_notes
 from ..graph import VesselGraph, load
 from ..masking import cut, read_mask
+from ..openings import VESSELS, suggest_openings
 from ..readers.base import ChoiceNeeded, Volume, check_spacing, unit_name
+from . import flow as flows
 from . import measure
 from .pyramid import Pyramid, look
 
 _HEADERS = (".hdr", ".nhdr", ".mhd", ".oif")  # files that name a second file with the voxels
+_MARKS = ("sources", "sinks", "levels_from", "openings")
 _SHOWN = (OSError, ValueError, TypeError, ImportError, RuntimeError, MemoryError, KeyError)
 
 
@@ -77,6 +82,13 @@ class Session:
         self.graph_file: str | None = None  # the file of the graph, when it was opened and not made here
         self.vessels: dict | None = None
         self.drawing: dict | None = None
+        self.flow: DirectedGraph | None = (
+            None  # the graph with directions, once its sources or sinks are known
+        )
+        self.flow_id = 0
+        self.flow_drawing: dict | None = None
+        self.proposal: dict | None = None  # what the AI model proposed, for the user to check
+        self.proposal_id = 0
         self._map_from = None  # the settings that made the vessel map
 
     def _id(self):
@@ -337,7 +349,7 @@ class Session:
                 with self._lock:
                     self.layers["map"] = (self._id(), layer)
                     self._map_from = key
-                    self.made = self.graph = self.vessels = self.drawing = None
+                    self.made = self.graph = self.vessels = self.drawing = self.flow = self.proposal = None
             volume, threshold, masked = self.layers["map"][1].volume, 0, {}
             spacing = volume.spacing
             if not volume.data.any():
@@ -419,8 +431,15 @@ class Session:
             # without a volume, make the finest vessels about a voxel and a half thick
             r = float(np.percentile(graph.radii, 10)) if graph.n_nodes else 1.0
             self._graph_scale = 1.5 / r if r > 0 else 1.0
+        marks = len(graph.sources) + len(graph.sinks)
         if largest:
             graph = graph.largest_part()
+            lost = marks - len(graph.sources) - len(graph.sinks)
+            if lost:
+                warnings.warn(
+                    f"{lost} of the {marks} sources and sinks are not in the largest part, so they are left out",
+                    stacklevel=2,
+                )
         if spacing is not None:
             graph = graph.resample(spacing / self.scale(), voxels=False)
         vessels = measure.vessels(graph)
@@ -448,7 +467,10 @@ class Session:
         if graph.n_nodes:
             p, w = graph.positions * self.scale(), graph.radii.max() * self.scale()
             about["box"] = [*(p.min(0) - w).tolist(), *(p.max(0) + w).tolist()]
+        flow = self._direct(graph, vessels)
         with self._lock:
+            self.proposal = None
+            self._set_flow(*flow)
             self.made, self.graph, self.vessels, self.drawing, self.about, self.graph_id = (
                 made,
                 graph,
@@ -458,6 +480,75 @@ class Session:
                 self._id(),
             )
 
+    # ---- the direction of the blood
+
+    def _direct(self, graph, vessels):
+        """The graph with directions and what the page draws of it, or nothing when no source or sink is known."""
+        if not graph.sources and not graph.sinks:
+            return None, None
+        self.progress("Finding the direction of the blood", 0, 1)
+        start = graph.info.get("levels_from")
+        flow = graph.directed(levels_from=start if getattr(graph, start or "", None) else None)
+        return flow, flows.drawing(flow, vessels["link"], self.scale())
+
+    def _set_flow(self, flow, drawing):
+        self.flow, self.flow_drawing, self.flow_id = flow, drawing, self._id()
+
+    def direct(self, sources, sinks, levels_from=None, notes=()):
+        """Use these sources and sinks, given as nodes of the graph that is shown. Without any, take them away.
+
+        ``notes`` says why, as dicts with ``node``, ``reason`` and ``confidence``. They are saved with the graph.
+        """
+        made, graph, vessels = self._need_graph(), self.graph, self.vessels
+        sources, sinks = check_marks(graph, sources, sinks)
+        if levels_from not in (None, "sources", "sinks"):
+            raise ValueError("levels_from must be sources or sinks")
+        openings = check_notes(notes, sources, sinks)
+
+        def work():
+            info = {k: v for k, v in graph.info.items() if k not in _MARKS}
+            marks = (
+                dict(sources=sources, sinks=sinks, levels_from=levels_from, openings=openings) if sources or sinks else {}
+            )
+            shown = VesselGraph(graph.positions, graph.radii, graph.edges, graph.unit, {**info, **marks})
+            flow = self._direct(shown, vessels)
+            # the graph as it was made has more nodes or others, so find the same places there
+            back = _same_places(graph, made, [*sources, *sinks])
+            info = {k: v for k, v in made.info.items() if k not in _MARKS}
+            if marks:
+                marks.update(sources=back[: len(sources)], sinks=back[len(sources) :])
+                there = dict(zip([*sources, *sinks], back))
+                marks["openings"] = [dict(o, node=there[o["node"]]) for o in openings]
+            whole = VesselGraph(made.positions, made.radii, made.edges, made.unit, {**info, **marks})
+            with self._lock:
+                self.graph = whole if graph is made else shown
+                self.made = whole
+                self._set_flow(*flow)
+
+        self._start("Finding the direction of the blood", work)
+
+    def openings(self, vessels) -> list[dict]:
+        """Suggestions for sources and sinks, from the shape of the graph alone."""
+        self._need_graph()
+        return [asdict(o) for o in suggest_openings(self.graph, vessels)]
+
+    def ask_ai(self, vessels, about, key):
+        """Ask an AI model for sources and sinks. The key is used for this and is not kept."""
+        self._need_graph()
+        if vessels not in VESSELS:
+            raise ValueError("choose what the scan shows")
+        if not key and not assistant.key_is_set():
+            raise ValueError("enter your key for the AI service")
+        graph, about = self.graph, str(about or "")[:4000]
+
+        def work():
+            step = lambda turn: self.progress(f"Asking the AI, step {turn}", 0, 0)
+            found = assistant.ask(graph, vessels, about, key, step)
+            with self._lock:
+                self.proposal, self.proposal_id = found, self._id()
+
+        self._start("Asking the AI", work)
+
     # ---- what the page asks for
 
     def state(self) -> dict:
@@ -465,6 +556,7 @@ class Session:
             return dict(
                 busy=self.busy, error=self.error, notes=self.notes, choice=self.choice, source=self.source,
                 layers={k: i for k, (i, _) in self.layers.items()}, graph=self.graph_id if self.graph else None,
+                flow=self.flow_id if self.flow else None, proposal=self.proposal_id if self.proposal else None,
             )  # fmt: skip
 
     def layer(self, i) -> Layer:
@@ -500,19 +592,21 @@ class Session:
             return f"{stem}_vessels.nii.gz", self._map_file()
         if self.graph is None:
             raise ValueError("there is no graph to save")
+        result = self.flow or self.graph
         if name == "vessels":
-            return f"{stem}_vessels.csv", measure.vessel_table(self.graph, self.vessels).encode()
+            table = flows if self.flow else measure
+            return f"{stem}_vessels.csv", table.vessel_table(self.flow or self.graph, self.vessels).encode()
         if name == "all":
             return f"{stem}_vascgraph.zip", self._everything(stem)
         if name == "csv":
-            return f"{stem}_graph_csv.zip", _zip(self._graph_files(self.graph, f"{stem}_graph.csv"))
-        if name not in ("npz", "json", "graphml", "glb", "ply", "stl"):
+            return f"{stem}_graph_csv.zip", _zip(self._graph_files(result, f"{stem}_graph.csv"))
+        if name not in ("npz", "json", "graphml", "vtp", "swc", "glb", "ply", "stl"):
             raise ValueError(f"unknown format {name}")
         if name in ("glb", "ply", "stl"):
             mesh = self.graph.surface(smooth=self.smooth)
             with tempfile.TemporaryDirectory(dir=self.folder) as d:
                 return f"{stem}_surface.{name}", mesh.save(Path(d) / f"a.{name}").read_bytes()
-        return self._graph_files(self.graph, f"{stem}_graph.{name}")[0]
+        return self._graph_files(result, f"{stem}_graph.{name}")[0]
 
     def _graph_files(self, graph, name):
         with tempfile.TemporaryDirectory(dir=self.folder) as d:
@@ -537,9 +631,11 @@ class Session:
         from . import share
 
         files = [
-            *self._graph_files(self.graph, f"{stem}_graph.csv"),
-            *self._graph_files(self.graph, f"{stem}_graph.npz"),
+            *self._graph_files(self.flow or self.graph, f"{stem}_graph.csv"),
+            *self._graph_files(self.flow or self.graph, f"{stem}_graph.npz"),
         ]
+        if self.flow:
+            files += self._graph_files(self.flow, f"{stem}_graph.vtp")
         if self.graph is not self.made:
             files += self._graph_files(self.made, f"{stem}_graph_as_made.npz")
         files.append(self.export("vessels"))
@@ -549,6 +645,16 @@ class Session:
         files.append((f"{stem}.html", share.page(self)))
         files.append(("how_this_was_made.txt", share.method(self).encode()))
         return _zip(files)
+
+
+def _same_places(graph, other, nodes):
+    """The nodes of another graph that are nearest to these nodes."""
+    if graph is other or not nodes:
+        return list(nodes)
+    from scipy.spatial import cKDTree
+
+    joined = np.flatnonzero(other.degrees > 0)
+    return [int(joined[i]) for i in cKDTree(other.positions[joined]).query(graph.positions[nodes])[1]]
 
 
 def _distance(grow):

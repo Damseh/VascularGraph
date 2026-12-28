@@ -59,6 +59,23 @@ with np.load("graph.npz") as f:
     info = json.loads(str(f["info"]))
 ```
 
+## Directed graphs
+
+A graph with [blood flow directions](flow.md) is saved with them. Only `.npz` and `.json` keep everything.
+
+| File | Holds in addition |
+|---|---|
+| `.npz`, `.json` | `levels`, `carries`, `certain`, `flow`, `pressure`, and in `info` the `sources`, `sinks` and `openings` with the reasons |
+| `_nodes.csv` | `role` ("source", "sink" or empty), `level`, `pressure` |
+| `_edges.csv` | `from` and `to` in place of `a` and `b`, then `level`, `carries`, `certain`, `flow` |
+| `_vessels.csv` from the browser | `from`, `to`, `level`, `carries`, `certain`, `flow` |
+| `.graphml` | Directed edges, with the columns of the tables |
+| `.vtp` | The same for points and lines. Each line runs with the blood. `role` is 1 at a source and -1 at a sink |
+| `.swc` | The tree starts at a source. The rest does not fit in this format |
+
+`carries` and `certain` are 1 for yes and 0 for no in the tables. `flow` is a share of all the blood, from 0 to 1, and is left out when
+there are no sinks.
+
 ## .graphml
 
 The nodes have `x`, `y`, `z` and `radius`, and the edges have `length`.

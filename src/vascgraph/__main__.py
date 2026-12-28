@@ -46,7 +46,8 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="vascgraph", description="Turn a 3D vessel volume into a graph.",
                                 epilog="Other commands: vascgraph app [file] opens the browser interface, "
                                 "check tests the installation, demo runs a sample scan, samples lists them, and "
-                                "batch does many scans, and compare scores a graph against a known one. "
+                                "batch does many scans, compare scores a graph against a known one, and flow sets where blood enters and "
+                                "leaves and saves a directed graph. "
                                 "Each has its own --help.")  # fmt: skip
     p.add_argument(
         "volume",

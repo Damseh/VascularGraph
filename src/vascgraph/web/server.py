@@ -20,7 +20,7 @@ from pathlib import Path, PurePosixPath
 
 import numpy as np
 
-from .. import MODELS, __version__, supported_formats, synthetic_vessels
+from .. import MODELS, __version__, assistant, supported_formats, synthetic_vessels
 from ..readers.base import Volume
 from . import share
 from .session import Busy, Session, uploaded
@@ -33,9 +33,10 @@ _KINDS = {
     ".svg": "image/svg+xml",
     ".txt": "text/plain",
 }
-_MOST_JSON = 1 << 20
+_MOST_JSON = 1 << 24
 _DRAWN = [f"{a}_{b}" for a in ("smooth", "exact") for b in ("fine", "fine_ids", "coarse", "coarse_ids")]
-_DRAWN += ["junctions", "ends", "nodes", "vessels", "parts"]
+_FLOW = ["levels", "shares", "arrows", "arrow_levels", "estimates", "estimate_levels"]
+_DRAWN += ["junctions", "ends", "end_nodes", "nodes", "vessels", "parts"]
 _MOST_BRICKS = 64
 
 
@@ -179,6 +180,7 @@ class _Handler(BaseHTTPRequestHandler):
         ]
         self._json(
             dict(version=__version__, formats=[*supported_formats(), ".raw"], models=models, torch=torch,
+                 ai=assistant.available(), ai_key=assistant.key_is_set(), ai_model=assistant.MODEL,
                  can_torch=not (sys.platform == "darwin" and platform.machine() == "x86_64"), threads=os.cpu_count())
         )  # fmt: skip
 
@@ -215,6 +217,25 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(data)
         else:
             self._send(data)
+
+    def _flow(self, rest, query):
+        s = self.server.session
+        with s._lock:
+            if s.flow is None:
+                raise ValueError("choose the sources and sinks first")
+            if rest not in ("info", *_FLOW):
+                raise _Refused(404, "not found")
+            data = s.flow_drawing[rest]
+        if rest == "info":
+            self._json(data)
+        else:
+            self._send(data)
+
+    def _openings(self, rest, query):
+        self._json(self.server.session.openings(query["vessels"]))
+
+    def _proposal(self, rest, query):
+        self._json(self.server.session.proposal)
 
     def _mesh(self, rest, query):
         graph, tile, detail = rest.split("/")
@@ -352,6 +373,16 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.session.look(self._body()["smooth"])
         self._json({})
 
+    def _direct(self, rest, query):
+        o = self._body()
+        self.server.session.direct(o["sources"], o["sinks"], o.get("levels_from"), o.get("notes") or ())
+        self._json({})
+
+    def _ask_ai(self, rest, query):
+        o = self._body()
+        self.server.session.ask_ai(o["vessels"], o.get("about"), str(o.get("key") or "").strip() or None)
+        self._json({})
+
     def _share(self, rest, query):
         o = self._body()
         s = self.server.session
@@ -377,6 +408,9 @@ _GET = {
     "/api/layer/": _Handler._layer,
     "/api/slice/": _Handler._slice,
     "/api/graph/": _Handler._graph,
+    "/api/flow/": _Handler._flow,
+    "/api/openings": _Handler._openings,
+    "/api/proposal": _Handler._proposal,
     "/api/mesh/": _Handler._mesh,
     "/api/export/": _Handler._export,
     "/api/list": _Handler._list,
@@ -392,6 +426,8 @@ _POST = {
     "/api/nodes": _Handler._nodes,
     "/api/largest": _Handler._largest,
     "/api/look": _Handler._look,
+    "/api/direct": _Handler._direct,
+    "/api/ask-ai": _Handler._ask_ai,
     "/api/share": _Handler._share,
     "/api/stop": _Handler._stop,
 }

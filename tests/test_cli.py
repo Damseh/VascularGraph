@@ -100,3 +100,52 @@ def test_as_a_program():
         [sys.executable, "-m", "vascgraph", "--version"], capture_output=True, text=True, check=False
     )
     assert r.returncode == 0 and vascgraph.__version__ in r.stdout
+
+
+def test_flow(graph, tmp_path, capsys):
+    ends = graph.ends.tolist()
+    f, out, again = str(graph.save(tmp_path / "g.npz")[0]), str(tmp_path / "d.npz"), str(tmp_path / "e.json")
+    found = vascgraph.suggest_openings(graph, "arteries")
+    want = {role: sorted(o.node for o in found if o.role == role) for role in ("source", "sink")}
+    assert main(["flow", f, "--suggest", "--vessels", "arteries"]) == 0
+    assert "Nothing was saved" in capsys.readouterr().out
+    assert main(["flow", f, out, "--suggest", "--vessels", "arteries"]) == 0
+    flow = vascgraph.load(out)
+    assert flow.sources == want["source"] and flow.sinks == want["sink"]
+    assert {o["reason"] for o in flow.info["openings"]} == {o.reason for o in found}
+
+    # change some, and make it again from the saved one
+    a, b = want["sink"][0], want["source"][0]
+    assert main(["flow", out, again, "--source", str(a), "--remove", str(b), "--levels-from", "sinks"]) == 0
+    new = vascgraph.load(again)
+    assert new.sources == sorted({*want["source"], a} - {b}) and new.sinks == want["sink"][1:]
+    assert new.info["levels_from"] == "sinks"
+    direct = graph.directed(new.sources, new.sinks, levels_from="sinks")
+    np.testing.assert_array_equal(new.edges, direct.edges)
+
+    # start again, with one source and all other ends as sinks
+    assert (
+        main(["flow", again, out, "--remove", "all", "--source", str(ends[0]), "--others", "sink", "--quiet"])
+        == 0
+    )
+    flow = vascgraph.load(out)
+    assert flow.sources == ends[:1] and flow.sinks == ends[1:]
+    capsys.readouterr()
+    assert main(["flow", out, "--ends", "--all"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == len(ends) + 1
+
+
+def test_flow_problems(graph, tmp_path, capsys):
+    f, out = str(graph.save(tmp_path / "g.npz")[0]), str(tmp_path / "d.npz")
+    for args, words in (
+        ([], "no source or sink yet"),
+        (["--source", "3", "--sink", "3"], "cannot be a source and a sink"),
+        (["--source", "999999"], "no node 999999"),
+        (["--source", "tree99"], "no tree99"),
+    ):
+        assert main(["flow", f, out, *args]) == 1
+        assert words in capsys.readouterr().err
+    assert not (tmp_path / "d.npz").exists()
+    for bad in (["--source", "x"], ["--about", "x"], ["--ends"]):
+        with pytest.raises(SystemExit):
+            main(["flow", f, out, *bad])

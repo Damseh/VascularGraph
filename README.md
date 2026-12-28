@@ -1,7 +1,7 @@
 <h1 align="center">VascGraph</h1>
 
 <p align="center"><b>VascGraph generates anatomical models of vascular maps from different image acquisitions.</b><br>
-Give it a scan from a microscope or an MRI scanner. It finds the vessels, turns them into a graph with centrelines, radii and branch points, and builds a smooth 3D model.</p>
+Give it a scan from a microscope or an MRI scanner. It finds the vessels, turns them into a graph with centrelines, radii and branch points, and builds a smooth 3D model. Set where blood enters and leaves, and you get a directed graph for blood flow simulation.</p>
 
 <p align="center">
 <a href="https://github.com/Damseh/VascularGraph/actions/workflows/tests.yml"><img alt="Automatic tests on Linux, Windows and Docker" src="https://github.com/Damseh/VascularGraph/actions/workflows/tests.yml/badge.svg?branch=master"></a>
@@ -77,6 +77,45 @@ The mask helps a lot, but many thin vessels are still missed.
 4. **Measure and refine.** Centrelines are recentred, lost branches recovered, false ones removed, and the radius is measured at every node.
 
 The moving dots above are the real contraction steps on a piece of the two-photon example. [More about the method](docs/method.md).
+
+## Directed graphs for blood flow simulation
+
+Set where blood enters (sources) and where it leaves (sinks), and every vessel gets a flow direction and a branching level. This is the whole way in the browser interface, from a raw scan to the saved file:
+
+<a href="https://damseh.github.io/VascularGraph/demo/flow.mp4"><img src="demo/images/flow.webp" width="100%" alt="Video of the browser interface: a raw scan is opened, vessels are found, the graph is made, sources and sinks are suggested and changed, and the directed graph is coloured by branching level and saved. Then the same steps as commands"></a>
+
+<sub>The step that finds the vessels took about 40 seconds and is sped up. Click the video to open it larger, with a pause button. Scan: brain arteries, MR angiography, CC0. <a href="demo/SOURCES.md">Sources</a>.</sub>
+
+1. **Suggest.** VascGraph finds the open ends and suggests sources (white) and sinks (yellow) from the vessel widths, with a reason for each.
+2. **Check and change.** You decide. Change any of them in the list or in the 3D view, and make the graph again.
+3. **Save.** One file holds the graph with its directions, branching levels, sources and sinks.
+
+**The same without the interface**, as commands:
+
+```
+vascgraph scan.nii.gz graph.npz --segment vesselsim --largest-part
+vascgraph flow graph.npz directed.npz --suggest --vessels arteries   # suggests, lists and saves
+vascgraph flow directed.npz directed.npz --source 36                 # changes node 36 to a source
+vascgraph app directed.npz                                           # shows the result
+```
+
+or in Python, with a sample scan that comes with the package:
+
+```python
+import vascgraph
+
+vessels = vascgraph.segment(vascgraph.sample("mra"), model="vesselsim")
+graph = vascgraph.extract(vessels).largest_part()
+
+found = vascgraph.suggest_openings(graph, "arteries")
+sources = [end.node for end in found if end.role == "source"]
+sinks = [end.node for end in found if end.role == "sink"]
+
+flow = graph.directed(sources, sinks)
+flow.save("directed.npz")                     # flow.levels, flow.sources, flow.sinks, ...
+```
+
+The suggestions are a start, not an anatomical finding, so check them. Where vessels form loops, the direction is an estimate from lengths and radii, and it is marked as one. The result is the input for a flow simulation, not the simulation itself. [More about blood flow direction](docs/flow.md)
 
 ## Start
 

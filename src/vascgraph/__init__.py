@@ -10,13 +10,16 @@ A raw image needs one more step first: ``vascgraph.extract(vascgraph.segment("ra
 
 from importlib.metadata import PackageNotFoundError, version
 
+from .assistant import Proposal, ask_ai
 from .check import check
 from .compare import compare
 from .diadem import diadem
 from .extraction import Settings, extract
+from .flow import DirectedGraph
 from .graph import VesselGraph, load
 from .io import ChoiceNeeded, Volume, read_volume, supported_formats
 from .masking import apply_mask, read_mask
+from .openings import Opening, suggest_openings
 from .pipeline import Result, process, process_folder
 from .samples import SAMPLES, sample, sample_mask
 from .segmentation import MODELS, download_weights, save_volume, segment
@@ -33,12 +36,16 @@ __all__ = [
     "MODELS",
     "SAMPLES",
     "ChoiceNeeded",
+    "DirectedGraph",
+    "Opening",
+    "Proposal",
     "Result",
     "Settings",
     "SurfaceMesh",
     "VesselGraph",
     "Volume",
     "apply_mask",
+    "ask_ai",
     "check",
     "compare",
     "diadem",
@@ -53,6 +60,7 @@ __all__ = [
     "sample_mask",
     "save_volume",
     "segment",
+    "suggest_openings",
     "supported_formats",
     "synthetic_vessels",
     "view",
