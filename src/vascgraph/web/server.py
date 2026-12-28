@@ -344,6 +344,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.session.nodes(self._body().get("spacing"))
         self._json({})
 
+    def _largest(self, rest, query):
+        self.server.session.largest(self._body()["only"])
+        self._json({})
+
     def _look(self, rest, query):
         self.server.session.look(self._body()["smooth"])
         self._json({})
@@ -386,6 +390,7 @@ _POST = {
     "/api/spacing": _Handler._respace,
     "/api/run": _Handler._run,
     "/api/nodes": _Handler._nodes,
+    "/api/largest": _Handler._largest,
     "/api/look": _Handler._look,
     "/api/share": _Handler._share,
     "/api/stop": _Handler._stop,

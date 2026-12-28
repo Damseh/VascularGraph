@@ -83,14 +83,14 @@ def vessel_table(graph: VesselGraph, v: dict) -> str:
 
 
 def parts(graph: VesselGraph) -> np.ndarray:
-    """Number of the connected part of each node, the largest part first."""
+    """Number of the connected part of each node, the part with the greatest vessel length first."""
     n = graph.n_nodes
     e = graph.edges
     k, label = connected_components(
         coo_matrix((np.ones(len(e), "i1"), (e[:, 0], e[:, 1])), (n, n)), directed=False
     )
     rank = np.empty(k, int)
-    rank[np.argsort(-np.bincount(label, minlength=k), kind="stable")] = np.arange(k)
+    rank[np.argsort(-np.bincount(label[e[:, 0]], graph.edge_lengths, k), kind="stable")] = np.arange(k)
     return rank[label]
 
 

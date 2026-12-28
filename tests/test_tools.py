@@ -102,6 +102,21 @@ def test_process(scan, graph, tmp_path):
         vascgraph.process(scan, tmp_path, save="doc")
 
 
+def test_only_the_largest_part(two_trees, tmp_path, capsys):
+    volume, both = two_trees
+    assert both.n_parts == 2
+    g = vascgraph.process(volume, largest_part=True, node_spacing=2).graph
+    assert g.n_parts == 1 and g.info["node_spacing"] == 2 and 0.5 < g.info["largest_part"]["length_share"] < 1
+    f, out = str(vascgraph.save_volume(volume, tmp_path / "two.nii")), str(tmp_path / "out")
+    assert main(["batch", f, "--out", out]) == 0
+    assert vascgraph.process_folder([f], out, extract_options=dict(margin=16))[0]["parts"] == 2
+    assert main(["batch", f, "--out", out, "--largest-part"]) == 0
+    with open(tmp_path / "out" / "summary.csv", newline="", encoding="utf-8") as table:
+        (row,) = csv.DictReader(table)
+    assert (row["status"], row["parts"], row["parts_before"]) == ("done", "1", "2")
+    assert 0.5 < float(row["length_share"]) < 1
+
+
 def test_own_segmentation(scan, tmp_path):
     raw = Volume(scan.data * np.uint8(200) + np.uint8(20), (1, 1, 2), "um", "raw.tif")
     r = vascgraph.process(
