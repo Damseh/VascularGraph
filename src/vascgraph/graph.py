@@ -297,6 +297,47 @@ class VesselGraph:
             notes,
         )
 
+    def add_vessel(self, points, radius: float | None = None, *, follow=None, dark: bool = False) -> VesselGraph:
+        """A new graph with one more vessel. This graph stays as it is, and its nodes keep their numbers.
+
+        A :class:`~vascgraph.DirectedGraph` gets its directions again. When a source or sink sits at the end of a vessel that is
+        made longer, it moves to the new open end. ``info["edits"]`` lists the changes, for :func:`~vascgraph.edit`.
+
+        Parameters
+        ----------
+        points
+            The way of the vessel, with at least two points. The first and the last can be the number of a node, which the
+            vessel then joins. All others are places x, y, z, like ``positions``.
+        radius
+            The vessel radius, in ``unit``. Default: measured in ``follow`` when that is a vessel map. Otherwise
+            taken from the vessels whose ends it joins.
+        follow
+            A raw image or vessel map with the same origin as the graph, as a path or a :class:`~vascgraph.Volume`. The
+            vessel then follows the brightest way between the points, or the middle of the mapped vessel. Without it, the
+            way is straight from point to point.
+        dark
+            Vessels in ``follow`` are darker than their surroundings.
+        """
+        from .editing import add_vessel
+
+        return add_vessel(self, points, radius, follow=follow, dark=dark)
+
+    def remove_vessels(self, places) -> VesselGraph:
+        """A new graph without some vessels. This graph stays as it is.
+
+        A vessel runs from one branch point or end to the next, and all of it is removed. The nodes that remain get new numbers,
+        without gaps. A :class:`~vascgraph.DirectedGraph` gets its directions again.
+
+        Parameters
+        ----------
+        places
+            One vessel, or a list of several. A vessel is named by the number of a node inside it or at its open end, by a
+            tuple of two linked nodes, or by a tuple x, y, z, a place that stands for the vessel nearest to it.
+        """
+        from .editing import remove_vessels
+
+        return remove_vessels(self, places)
+
     def smooth(self, amount: float = 1.0) -> VesselGraph:
         """A new graph with the same nodes and links on a smooth centreline with smooth radii.
 

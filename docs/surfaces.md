@@ -1,7 +1,7 @@
 ---
 title: Smooth 3D surfaces
 parent: Guides
-nav_order: 6
+nav_order: 7
 ---
 
 # Smooth 3D surfaces

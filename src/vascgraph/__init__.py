@@ -14,6 +14,7 @@ from .assistant import Proposal, ask_ai
 from .check import check
 from .compare import compare
 from .diadem import diadem
+from .editing import edit, paint, remove_piece
 from .extraction import Settings, extract
 from .flow import DirectedGraph
 from .graph import VesselGraph, load
@@ -50,12 +51,15 @@ __all__ = [
     "compare",
     "diadem",
     "download_weights",
+    "edit",
     "extract",
     "load",
+    "paint",
     "process",
     "process_folder",
     "read_mask",
     "read_volume",
+    "remove_piece",
     "sample",
     "sample_mask",
     "save_volume",

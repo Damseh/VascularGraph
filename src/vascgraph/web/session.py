@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import assistant, extraction
+from .. import assistant, editing, extraction
 from .. import io as files
 from ..flow import DirectedGraph, check_marks, check_notes
 from ..graph import VesselGraph, load
@@ -31,6 +31,7 @@ from .pyramid import Pyramid, look
 
 _HEADERS = (".hdr", ".nhdr", ".mhd", ".oif")  # files that name a second file with the voxels
 _MARKS = ("sources", "sinks", "levels_from", "openings")
+_MOST_UNDONE = 100  # changes that can be undone, on the map and on the graph
 _SHOWN = (OSError, ValueError, TypeError, ImportError, RuntimeError, MemoryError, KeyError)
 
 
@@ -90,6 +91,16 @@ class Session:
         self.proposal: dict | None = None  # what the AI model proposed, for the user to check
         self.proposal_id = 0
         self._map_from = None  # the settings that made the vessel map
+        self._map_how = None  # the same, for the notes in the graph
+        self.map_start: dict | None = None  # where the vessel map that is changed by hand came from
+        self.map_version = 0
+        self.map_edits: list[dict] = []
+        self.map_undo: list[tuple] = []  # box, voxels before as bits, and the change
+        self.map_redo: list[tuple] = []
+        self.made_id = 0  # a graph that was made or opened, however often it was changed since
+        self.graph_undo: list[tuple] = []  # the graph before a change, and the graph that the change made
+        self.graph_redo: list[tuple] = []
+        self.edits_opened = 0  # changes that a saved graph already had
 
     def _id(self):
         self._ids += 1
@@ -169,7 +180,7 @@ class Session:
                     if not (self.source and self._fits(graph)):
                         self._clear()
                         self.source = dict(name=path.name, size=None, unit=graph.unit, spacing=None)
-                self._show_graph(graph)
+                self._new_graph(graph)
                 self.graph_file = path.name
                 return
         spacing, unit = options.pop("spacing", None), options.pop("unit", None)
@@ -212,7 +223,7 @@ class Session:
                 g = load(graph) if isinstance(graph, (str, os.PathLike)) else graph
                 if not self.source:
                     self.source = dict(name="graph", size=None, unit=g.unit, spacing=None)
-                self._show_graph(g)
+                self._new_graph(g)
 
         self._start("Opening the file", work)
 
@@ -312,6 +323,8 @@ class Session:
         if kind not in ("raw", "map"):
             raise ValueError("kind must be raw or map")
         crop = self._crop(options.get("crop"))
+        if options.get("use_map") and "map" not in self.layers:
+            raise ValueError("there is no vessel map yet")
         self._start("Starting", lambda: self._run(kind, crop, options))
 
     def _crop(self, crop):
@@ -325,7 +338,7 @@ class Session:
 
     def _run(self, kind, crop, o):
         spacing, unit = self.source["spacing"], self.source["unit"]
-        volume, inside = self.volume, self.inside
+        volume, inside, before = self.volume, self.inside, self.made
         if any(b - a < n for (a, b), n in zip(crop, self.source["size"])):
             (x0, x1), (y0, y1), (z0, z1) = crop
             volume = Volume(volume.data[z0:z1, y0:y1, x0:x1], name=volume.name)
@@ -334,21 +347,30 @@ class Session:
                 if not inside.any():
                     raise ValueError("The cropped part lies outside the mask.")
         masked = {} if inside is None or inside.all() else dict(mask=inside)
+        how = None
         origin = tuple(a * s for (a, _), s in zip(crop, spacing))
         threshold = float(o.get("threshold") or 0)
-        if kind == "raw":
+        by_hand = bool(o.get("use_map"))
+        if by_hand:
+            volume, origin = self._part_of_map(crop)
+            threshold, masked, how = 0, {}, self._map_how
+            spacing = volume.spacing
+            if not volume.data.any():
+                raise ValueError("The vessel map is empty. Paint some vessels first.")
+        elif kind == "raw":
             how = dict(model=o.get("model", "vesselfm"), vessels=o.get("vessels", "bright"),
                        threshold=float(o.get("probability", 0.5)),
                        scales=(1, 0.5) if o.get("thick") else (1,))  # fmt: skip
             key = json.dumps([crop, how])
-            if self._map_from != key or "map" not in self.layers:
+            if self._map_from != key or "map" not in self.layers or self.map_edits:
                 from ..segmentation import segment
 
                 found = segment(volume, spacing=spacing, unit=unit, progress=self.progress, **how, **masked)
                 layer = self._layer(found, found.spacing, "map", origin=origin)
                 with self._lock:
                     self.layers["map"] = (self._id(), layer)
-                    self._map_from = key
+                    self._map_from, self._map_how = key, how
+                    self._map_begins(dict(how="segment"))
                     self.made = self.graph = self.vessels = self.drawing = self.flow = self.proposal = None
             volume, threshold, masked = self.layers["map"][1].volume, 0, {}
             spacing = volume.spacing
@@ -373,14 +395,295 @@ class Session:
         plain = dict(threshold=0, grid=None, accuracy=True, block=100, margin=16)
         given = dict(threshold=threshold, **{k: o[k] for k in plain if k in o and k != "threshold"})
         graph.info["options"] = {k: v for k, v in given.items() if v != plain[k]}
-        if kind == "raw":
+        if how and (kind == "raw" or by_hand):
             graph.info["segmentation"] = how
+        if by_hand:
+            graph.info["map_edits"] = dict(self.map_start, edits=list(self.map_edits))
         if not graph.n_nodes:
             raise ValueError(
                 "The graph is empty. Is this volume a vessel map, with vessels above the threshold?"
             )
-        self._show_graph(graph)
+        self._new_graph(graph, before)
         self.graph_file = None
+
+    # ---- changing the vessel map by hand
+
+    def _map_begins(self, start):
+        self.map_start, self.map_edits, self.map_undo, self.map_redo = start, [], [], []
+        self.map_version += 1
+
+    def _part_of_map(self, crop):
+        """The vessel map inside the crop, which counts voxels of the whole volume, and the place of its first voxel."""
+        layer = self.layers["map"][1]
+        first = [round(o / s) for o, s in zip(layer.origin, layer.spacing)]
+        size = layer.volume.data.shape[::-1]
+        part = [(max(0, a - f), min(n, b - f)) for (a, b), f, n in zip(crop, first, size)]
+        if any(b - a < 2 for a, b in part):
+            raise ValueError("The cropped part lies outside the vessel map.")
+        (x0, x1), (y0, y1), (z0, z1) = part
+        volume = Volume(layer.volume.data[z0:z1, y0:y1, x0:x1], layer.spacing, self.source["unit"], layer.volume.name)
+        return volume, tuple((a + f) * s for (a, _), f, s in zip(part, first, layer.spacing))
+
+    def _own(self, data, threshold=0):
+        """A copy of a vessel map, as 0 and 1, that can be changed. A large one goes to the temporary folder."""
+        out = Pyramid._room(data.shape, self.folder)
+        for z in range(0, len(data), 16):
+            out[z : z + 16] = np.asarray(data[z : z + 16]) > threshold
+            self.progress("Preparing the vessel map", min(z + 16, len(data)), len(data))
+        return out
+
+    def start_map(self, how, path=None, threshold=0, **options):
+        """A vessel map to change by hand: a ``copy`` of the open one, an ``empty`` one, or one from a ``file``."""
+        volume = self._need_volume()
+        if how not in ("copy", "empty", "file"):
+            raise ValueError("start must be copy, empty or file")
+        threshold = float(threshold or 0)
+
+        def work():
+            shape, start = volume.data.shape, dict(how=how)
+            if how == "file":
+                given = files.read_volume(Path(path).expanduser(), **options)
+                if given.data.shape != shape:
+                    size = lambda s: " x ".join(map(str, s[::-1]))
+                    raise ValueError(
+                        f"this vessel map has {size(given.data.shape)} voxels and the open volume has {size(shape)}. "
+                        "It must be the map of the whole volume"
+                    )
+                data = self._own(given.data, threshold)
+                start.update(name=given.name, read=options)
+            elif how == "copy":
+                data = self._own(volume.data, threshold)
+            else:
+                data = Pyramid._room(shape, self.folder)
+                data[:] = 0
+            if threshold:
+                start["threshold"] = threshold
+            spacing = self.source["spacing"]
+            layer = self._layer(Volume(data, spacing, self.source["unit"], volume.name), spacing, "map")
+            with self._lock:
+                self.layers["map"] = (self._id(), layer)
+                self._map_from = self._map_how = None
+                self._map_begins(start)
+
+        self._start("Preparing the vessel map", work)
+
+    def _map_layer(self) -> Layer:
+        if self.busy:
+            raise Busy("something is still running")
+        if "map" not in self.layers:
+            raise ValueError("there is no vessel map to change")
+        layer = self.layers["map"][1]
+        data = layer.volume.data
+        if data.dtype != np.uint8 or not data.flags.writeable or layer.volume._file:
+            data = editing.as_map(layer.volume).data
+            layer.volume = Volume(data, layer.volume.spacing, layer.volume.unit, layer.volume.name)
+            layer.pyramid.data = data
+        return layer
+
+    def edit_map(self, change) -> dict:
+        """Paint, erase or remove a piece, as :func:`vascgraph.edit` does. Places are those of the whole volume."""
+        with self._lock:
+            layer = self._map_layer()
+            for name in ("points", "at"):
+                if name in change:
+                    change = {**change, name: (np.asarray(change[name], float) - layer.origin).tolist()}
+            data = layer.volume.data
+            found = editing.change_map(data, layer.spacing, change)
+            if found is None:
+                return self._map_changed(None)
+            box, before = found
+            self.map_undo.append((box, before.shape, np.packbits(before > 0), change))
+            del self.map_undo[:-_MOST_UNDONE], self.map_redo[:]
+            self.map_edits.append(change)
+            return self._map_changed(box)
+
+    def undo_map(self, again=False) -> dict:
+        with self._lock:
+            layer = self._map_layer()
+            take, give = (self.map_redo, self.map_undo) if again else (self.map_undo, self.map_redo)
+            if not take:
+                raise ValueError("there is nothing to " + ("do again" if again else "undo"))
+            box, shape, bits, change = take.pop()
+            data = layer.volume.data
+            give.append((box, shape, np.packbits(data[box] > 0), change))
+            data[box] = np.unpackbits(bits, count=int(np.prod(shape))).reshape(shape)
+            if again:
+                self.map_edits.append(change)
+            else:
+                self.map_edits.pop()
+            return self._map_changed(box)
+
+    def _map_changed(self, box) -> dict:
+        pyramid = self.layers["map"][1].pyramid
+        if box is not None:
+            pyramid.update(box)
+            self.map_version += 1
+        return dict(
+            version=self.map_version,
+            box=None if box is None else [*(b.start for b in box[::-1]), *(b.stop for b in box[::-1])],
+            maxima=pyramid.describe()["maxima"],
+            edits=self._edits(),
+        )
+
+    def rays(self, i, rays, low, high, reach) -> list:
+        """What each ray meets first in a layer, or None. Everything is in the lengths that are drawn.
+
+        In a vessel map that is the surface of a vessel, with ``at`` moved to the middle of the vessel but by no more than
+        ``reach``. In an image it is the brightest voxel.
+        """
+        layer, k = self.layer(i), self.scale()
+        side, origin = np.array(layer.spacing) * k, np.array(layer.origin) * k
+        size = np.array(layer.volume.data.shape[::-1])
+        low = np.maximum((np.asarray(low, float) - origin) / side, -0.5)
+        high = np.minimum((np.asarray(high, float) - origin) / side, size - 0.5)
+        out = []
+        for ray in np.asarray(rays, float).reshape(-1, 6)[:256]:
+            along = ray[3:] / (np.linalg.norm(ray[3:]) or 1)
+            start, step = (ray[:3] - origin) / side, along / side
+            with np.errstate(divide="ignore", invalid="ignore"):
+                a, b = (low - start) / step, (high - start) / step
+            still = step == 0
+            if (still & ((start < low) | (start > high))).any():
+                out.append(None)
+                continue
+            near = max(0.0, np.where(still, -np.inf, np.minimum(a, b)).max())
+            far = np.where(still, np.inf, np.maximum(a, b)).min()
+            if not far > near:
+                out.append(None)
+                continue
+            t = np.arange(near, far, max(0.4 * side.min(), (far - near) / 20000))
+            at = np.clip(np.rint(start + t[:, None] * step).astype(int), 0, size - 1)
+            v = np.asarray(layer.volume.data[at[:, 2], at[:, 1], at[:, 0]])
+            if layer.pyramid.threshold is None:
+                hit = depth = t[int(np.nan_to_num(v.astype("f8"), nan=-np.inf).argmax())]
+            else:
+                inside = v > layer.pyramid.threshold
+                if not inside.any():
+                    out.append(None)
+                    continue
+                first = int(inside.argmax())
+                rest = ~inside[first:]
+                last = first + int(rest.argmax()) if rest.any() else len(t)
+                hit = t[first]
+                depth = hit + min((t[last - 1] - hit) / 2, float(reach))
+            out.append(dict(at=(ray[:3] + depth * along).tolist(), depth=float(depth), surface=float(hit)))
+        return out
+
+    # ---- changing the graph by hand
+
+    def _new_graph(self, made, before=None):
+        """Show a graph that was made or opened. The one ``before`` comes back with undo when it had changes."""
+        old = before if self.graph_undo else None
+        self._show_graph(made)
+        with self._lock:
+            self.made_id = self._id()
+            self.edits_opened = len(made.info.get("edits", []))
+            if old is not None:
+                self._keep_graph(old)
+
+    def _keep_graph(self, old):
+        self.graph_undo.append((old, self.made))
+        del self.graph_undo[:-_MOST_UNDONE], self.graph_redo[:]
+
+    def _change_graph(self, stage, change):
+        made, spacing, largest = self._need_graph(), self.about["node_spacing"], self.about["largest"]
+
+        def work():
+            new = change(made)
+            if not new.n_edges:
+                raise ValueError("This would remove the whole graph.")
+            self._show_graph(new, spacing, largest)
+            with self._lock:
+                self._keep_graph(made)
+
+        self._start(stage, work)
+
+    def _new_points(self, points):
+        """Points from the page: a node of the graph that is shown, or a place in the lengths that are drawn."""
+        nodes = [int(p["node"]) for p in points if isinstance(p, dict)]
+        if any(not 0 <= n < self.graph.n_nodes for n in nodes):
+            raise ValueError("there is no such node")
+        there = iter(_same_places(self.graph, self.made, nodes))
+        k = self.scale()
+        return [next(there) if isinstance(p, dict) else [float(v) / k for v in p] for p in points]
+
+    def _to_follow(self, follow, dark):
+        if not follow or not self.layers:
+            return {}
+        raw = "raw" in self.layers and self.source.get("kind") == "raw"
+        layer = self.layers["raw" if raw or "map" not in self.layers else "map"][1]
+        volume = Volume(layer.volume.data, layer.spacing, self.source["unit"])
+        return dict(follow=volume, dark=bool(dark), origin=layer.origin)
+
+    def trace(self, points, radius=None, follow=True, dark=False) -> list:
+        """Where a new vessel would run, as x, y, z and radius of each point, in the lengths that are drawn."""
+        self._need_graph()
+        given = self._new_points(points), float(radius) if radius else None
+        path, radii, _ = editing.new_vessel(self.made, *given, **self._to_follow(follow, dark))
+        return (np.column_stack([path, radii]) * self.scale()).tolist()
+
+    def add_vessel(self, points, radius=None, follow=True, dark=False):
+        self._need_graph()
+        points, radius = self._new_points(points), float(radius) if radius else None
+
+        def change(made):
+            path, radii, joins = editing.new_vessel(made, points, radius, **self._to_follow(follow, dark))
+            e = dict(do="add vessel", path=path.tolist(), radii=radii.tolist(), joins=joins)
+            ends = [p if j else None for p, j in zip((points[0], points[-1]), joins)]
+            return editing.change_graph(made, e, ends)
+
+        self._change_graph("Adding the vessel", change)
+
+    def remove_vessels(self, vessels):
+        """Remove these vessels, given by their numbers in the graph that is shown."""
+        self._need_graph()
+        vessels = np.unique(np.asarray(vessels, int))
+        if not len(vessels) or vessels[0] < 0 or vessels[-1] >= len(self.vessels["length"]):
+            raise ValueError("choose the vessels to remove")
+        graph, link = self.graph, self.vessels["link"]
+
+        def change(made):
+            label = editing._vessel_of_links(made)
+            if graph is made or graph.n_edges == made.n_edges and np.array_equal(graph.edges, made.edges):
+                there = np.unique(label[np.isin(link, vessels)])
+            else:
+                there = _same_vessels(graph, link, vessels, made, label)
+            return editing.change_graph(made, dict(do="remove vessels", at=editing.link_middles(made, there)))
+
+        self._change_graph("Removing vessels", change)
+
+    def undo_graph(self, again=False):
+        self._need_graph()
+        take, give = (self.graph_redo, self.graph_undo) if again else (self.graph_undo, self.graph_redo)
+        if not take:
+            raise ValueError("there is nothing to " + ("do again" if again else "undo"))
+        spacing, largest = self.about["node_spacing"], self.about["largest"]
+
+        def work():
+            now = self.made
+            other, then = take[-1]
+            # sources and sinks that were set after the change stay where their places are still there
+            back = other if now is then else _with_marks_of(now, other)
+            self._show_graph(back, spacing, largest)
+            with self._lock:
+                take.pop()
+                give.append((now, back))
+
+        self._start("Putting the graph back", work)
+
+    def _edits(self) -> dict:
+        made = self.made.info.get("edits", []) if self.made else []
+        return dict(
+            map=dict(count=len(self.map_edits), undo=len(self.map_undo), redo=len(self.map_redo),
+                     start=self.map_start["how"] if self.map_start else None),
+            graph=dict(count=len(made) - self.edits_opened, undo=len(self.graph_undo), redo=len(self.graph_redo)),
+        )  # fmt: skip
+
+    def edits(self) -> dict:
+        """All changes by hand, in the form that :func:`vascgraph.edit` takes."""
+        graph = self.made.info.get("edits", [])[self.edits_opened :] if self.made else []
+        used = self.made.info.get("map_edits") if self.made else None
+        return dict(map=used["edits"] if used else self.map_edits, graph=graph)
 
     def scale(self):
         """Lengths are drawn in units of the finest voxel side."""
@@ -557,6 +860,7 @@ class Session:
                 busy=self.busy, error=self.error, notes=self.notes, choice=self.choice, source=self.source,
                 layers={k: i for k, (i, _) in self.layers.items()}, graph=self.graph_id if self.graph else None,
                 flow=self.flow_id if self.flow else None, proposal=self.proposal_id if self.proposal else None,
+                map_version=self.map_version, made=self.made_id, edits=self._edits(),
             )  # fmt: skip
 
     def layer(self, i) -> Layer:
@@ -590,6 +894,8 @@ class Session:
         stem = self.stem
         if name == "map":
             return f"{stem}_vessels.nii.gz", self._map_file()
+        if name == "edits":
+            return f"{stem}_edits.json", json.dumps(self.edits()).encode()
         if self.graph is None:
             raise ValueError("there is no graph to save")
         result = self.flow or self.graph
@@ -642,6 +948,8 @@ class Session:
         files.append(self.export("glb"))
         if "map" in self.layers:
             files.append(self.export("map"))
+        if any(self.edits().values()):
+            files.append(self.export("edits"))
         files.append((f"{stem}.html", share.page(self)))
         files.append(("how_this_was_made.txt", share.method(self).encode()))
         return _zip(files)
@@ -655,6 +963,48 @@ def _same_places(graph, other, nodes):
 
     joined = np.flatnonzero(other.degrees > 0)
     return [int(joined[i]) for i in cKDTree(other.positions[joined]).query(graph.positions[nodes])[1]]
+
+
+def _same_vessels(graph, link, vessels, made, label):
+    """The vessels of the graph as it was made that are these vessels of the same graph with other nodes."""
+    out = []
+    order = np.argsort(link, kind="stable")
+    start = np.searchsorted(link[order], np.arange(int(link.max()) + 2))
+    inner, short = [], []
+    for v in vessels.tolist():
+        nodes = np.unique(graph.edges[order[start[v] : start[v + 1]]])
+        middle = nodes[graph.degrees[nodes] == 2]
+        if len(middle):  # it lies on the line of the vessel
+            inner.append(graph.positions[middle[len(middle) // 2]])
+        else:
+            short.append(nodes)
+    if inner:
+        out += label[editing._nearest_links(made, np.array(inner))].tolist()
+    d = made.edge_lengths
+    for nodes in short:  # one link between two branch points or ends, which both graphs have
+        a, b = _same_places(graph, made, nodes.tolist())
+        both = np.intersect1d(label[(made.edges == a).any(1)], label[(made.edges == b).any(1)])
+        if len(both):
+            out.append(int(min(both, key=lambda v: d[label == v].sum())))
+    return np.unique(out)
+
+
+def _with_marks_of(now, other):
+    """A graph with the sources and sinks of another one, where it has a vessel at the same place."""
+    marks = [*now.sources, *now.sinks]
+    info = {k: v for k, v in other.info.items() if k not in _MARKS}
+    if marks:
+        near = _same_places(now, other, marks)
+        size = float(np.ptp(other.positions, axis=0).max()) or 1.0
+        away = np.linalg.norm(now.positions[marks] - other.positions[near], axis=1)
+        there = {m: n for m, n, d in zip(marks, near, away) if d < 1e-6 * size}
+        for name in ("sources", "sinks"):
+            info[name] = [there[m] for m in getattr(now, name) if m in there]
+        info["openings"] = [
+            dict(o, node=there[o["node"]]) for o in now.info.get("openings", []) if o["node"] in there
+        ]
+        info["levels_from"] = now.info.get("levels_from")
+    return VesselGraph(other.positions, other.radii, other.edges, other.unit, info)
 
 
 def _distance(grow):

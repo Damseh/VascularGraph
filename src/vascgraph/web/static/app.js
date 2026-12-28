@@ -1,13 +1,14 @@
 // The page: opens files, runs the pipeline and connects the controls to the 3D view and the slices.
 import { Scene, RAMP as ramp, rampCss, LEVELS, MARKS } from './scene.js';
 import { Slices } from './slices.js';
+import { Editor } from './edit.js';
 import { shared, has, text, answer } from './shared.js';
 
 const $ = id => document.getElementById(id);
 const chosen = name => document.querySelector(`input[name="${name}"]:checked`)?.value;
 const choose = (name, value) => { const e = document.querySelector(`input[name="${name}"][value="${value}"]`); if (e) e.checked = true };
 const STAGES = { download: 'Downloading the model', segment: 'Finding vessels', loading: 'Reading the volume' };
-let about = {}, state = {}, layers = {}, graph = null, lastOpen = null, again = null, started = 0, stage = '', crop = [0, 0, 0, 1, 1, 1], seen = { raw: null, map: null, graph: null, flow: null, proposal: null }, flow = null;
+let about = {}, state = {}, layers = {}, graph = null, lastOpen = null, again = null, started = 0, stage = '', crop = [0, 0, 0, 1, 1, 1], seen = { raw: null, map: null, graph: null, flow: null, proposal: null, made: null, mapVersion: 0 }, editor = null, flow = null;
 
 async function ask(path, body) {
   if (shared) return answer(path, body);
@@ -19,6 +20,9 @@ const get = async (path, body) => (await ask(path, body)).json();
 const bytes = async (path, body) => (await ask(path, body)).arrayBuffer();
 const show = (id, on) => { $(id).hidden = !on };
 function fail(text) { $('error').textContent = text || ''; show('error', !!text) }
+// ask before something drops changes that were made by hand
+const sure = text => new Promise(done => { $('sure-text').textContent = text; $('sure').returnValue = 'cancel'; $('sure').onclose = () => done($('sure').returnValue === 'ok'); $('sure').showModal() });
+const mayDrop = async (map = true, all = true) => { const e = state.edits, words = [map && e?.map.count && 'the vessel map', all && e?.graph.count && 'the graph'].filter(Boolean); return !words.length || sure(`You changed ${words.join(' and ')} by hand. This step drops those changes. Save ${words.length > 1 ? 'both' : 'it'} first if you want to keep them.`) };
 const order = async (path, body) => { fail(''); try { await ask(path, body ?? {}); await poll() } catch (e) { fail(e.message) } };
 const number = v => !Number.isFinite(v) ? '–' : v !== 0 && Math.abs(v) < .01 ? v.toExponential(1) : v >= 1e6 ? Math.round(v).toLocaleString() : (+v.toPrecision(4)).toLocaleString(undefined, { maximumFractionDigits: 4 });
 const unitName = u => u === 'um' ? 'µm' : u === 'voxel' ? 'voxels' : u;
@@ -28,7 +32,7 @@ const facts = (id, rows) => $(id).replaceChildren(...rows.flatMap(([k, v]) => { 
 // ---- views
 let scene;
 try {
-  scene = new Scene($('space'), { fetchBricks: (id, list) => bytes(`api/bricks/${id}`, list), onPick: (hit, at) => picked(hit, at), onView: () => { scaleBar(); placeLabels() }, onWall: null,
+  scene = new Scene($('space'), { fetchBricks: (id, list) => bytes(`api/bricks/${id}`, list), onPick: (hit, at) => picked(hit, at), onView: () => { scaleBar(); placeLabels(); editor?.draw3d() }, onWall: null,
     fetchWall: async (id, tile, detail) => shared ? { bytes: has(`mesh/${tile}`) ? await bytes(`api/mesh/${id}/${tile}`) : new ArrayBuffer(24), last: true } : { bytes: await bytes(`api/mesh/${id}/${tile}/${detail}`) } });
 } catch {
   $('empty').textContent = 'The 3D view needs WebGL 2. Turn on hardware acceleration in this browser, or use a current Chrome, Edge, Firefox or Safari.';
@@ -73,23 +77,26 @@ async function follow(now) {
   } else stage = '';
   show('work', !!busy);
   kindChanged();
-  for (const id of ['pick-file', 'pick-folder', 'browse', 'sample', 'spacing-apply', 'mask-pick', 'mask-browse', 'mask-apply', 'mask-off', 'nodes-every', 'largest', 'smooth', 'share-open', 'save-all', 'suggest', 'ask-ai']) $(id).disabled = !!busy;
+  for (const id of ['pick-file', 'pick-folder', 'browse', 'sample', 'spacing-apply', 'mask-pick', 'mask-browse', 'mask-apply', 'mask-off', 'nodes-every', 'largest', 'smooth', 'share-open', 'save-all', 'suggest', 'ask-ai', 'map-empty', 'map-pick', 'map-browse']) $(id).disabled = !!busy;
   if (now.error !== before.error || busy !== before.busy && !busy) fail(now.error);
   if (JSON.stringify(now.notes) !== JSON.stringify(before.notes)) $('notes').replaceChildren(...now.notes.map(t => { const p = document.createElement('p'); p.className = 'note'; p.textContent = t; return p }));
   if (now.choice && JSON.stringify(now.choice) !== JSON.stringify(before.choice)) askChoice(now.choice);
   if (JSON.stringify(source) !== JSON.stringify(before.source)) showSource(source);
 
-  const fresh = now.layers.raw !== seen.raw;
+  const fresh = now.layers.raw !== seen.raw, other = now.made !== seen.made || now.graph === null; // not when only its nodes, or a part of it, changed
   for (const name of ['raw', 'map']) if (now.layers[name] !== seen[name]) {
     const id = now.layers[name]; seen[name] = id;
     layers[name] = id === undefined ? null : { id, ...await get(`api/layer/${id}`) };
-    if (name === 'map' && layers.map) choose('layer', 'map');
+    if (name === 'map') { seen.mapVersion = now.map_version; if (layers.map) { choose('layer', 'map'); $('use-map').checked = true } }
   }
+  if (now.map_version !== seen.mapVersion && layers.map) await editor.changed({ version: now.map_version, box: [0, 0, 0, ...layers.map.dims[0]], maxima: (await get(`api/layer/${layers.map.id}`)).maxima });
   if (fresh) { choose('layer', 'raw'); setCropAll(); aim(); looks() }
-  if (now.graph !== seen.graph) { seen.graph = now.graph; await loadGraph(); if (fresh || !layers.raw) aim(); if (graph) choose('layer', 'none'); if (graph?.box && crop.some((v, k) => v !== (k > 2 ? 1 : 0))) scene?.frame(graph.box) }
+  if (now.graph !== seen.graph) { seen.graph = now.graph; seen.made = now.made; await loadGraph(); if (fresh || other && !layers.raw) aim(); if (graph && other) { choose('layer', 'none'); editor.graphMade() } if (other && graph?.box && crop.some((v, k) => v !== (k > 2 ? 1 : 0))) scene?.frame(graph.box) }
   if (now.flow !== seen.flow) { seen.flow = now.flow; await loadFlow() }
   if (now.proposal !== seen.proposal) { seen.proposal = now.proposal; if (now.proposal > (now.flow || 0)) await showProposal() }
   if (busy !== before.busy) marksChanged();
+  mapChanged();
+  if (busy !== before.busy) editor.panel();
   if (fresh || now.flow !== before.flow || now.graph !== before.graph || JSON.stringify(now.layers) !== JSON.stringify(before.layers)) refresh();
 }
 
@@ -100,6 +107,7 @@ function aim() {
 }
 
 function refresh() {
+  editor.refresh();
   const any = !!(layers.raw || graph);
   show('empty', !any); show('tools', any); show('display', any && $('display-on').getAttribute('aria-expanded') === 'true');
   for (const name of ['raw', 'map']) document.querySelector(`input[name=layer][value=${name}]`).disabled = !layers[name];
@@ -107,7 +115,7 @@ function refresh() {
   document.querySelector('input[name=view][value=slices]').disabled = !layers.raw;
   if (!layers.raw && chosen('view') === 'slices') choose('view', '3d');
   const flat = chosen('view') === 'slices';
-  scene?.setPad($('display-on').getAttribute('aria-expanded') === 'true' && any && innerWidth > 820 ? 244 : 0);
+  scene?.setPad($('display-on').getAttribute('aria-expanded') === 'true' && any && innerWidth > 820 ? 244 : 0, editor.on && innerWidth > 820 ? 244 : 0);
   document.querySelector('input[name=layer][value=none]').disabled = flat;
   if (flat && chosen('layer') === 'none') choose('layer', 'raw');
   const name = chosen('layer'), layer = layers[name] || null;
@@ -119,6 +127,7 @@ function refresh() {
   if (scene && scene.layer !== layer) { scene.setLayer(layer); looks() }
   const under = layer || layers.raw;
   slices.graph = graph; slices.links = graph?.sets.exact?.fine; slices.showGraph = $('graph-on').checked;
+  if (editor.on) $('help').textContent = flat ? 'Scroll to move through the slices, hold Shift and drag to move the picture.' : 'Drag to turn, scroll to zoom, Shift and drag to move.';
   if (slices.layer !== under) slices.setLayer(under);
   slices.show(flat); slices.draw();
 }
@@ -138,7 +147,7 @@ function showSource(s) {
   choose('kind', s.kind); $('threshold').value = 0; kindChanged();
 }
 for (const id of ['sx', 'sy', 'sz', 'unit']) $(id).oninput = () => show('spacing-apply', true);
-$('spacing-form').onsubmit = e => { e.preventDefault(); order('api/spacing', { spacing: ['sx', 'sy', 'sz'].map(id => +$(id).value), unit: $('unit').value || 'unit' }) };
+$('spacing-form').onsubmit = async e => { e.preventDefault(); if (await mayDrop()) order('api/spacing', { spacing: ['sx', 'sy', 'sz'].map(id => +$(id).value), unit: $('unit').value || 'unit' }) };
 
 async function upload(list, then = open) { // [[name, File]]
   if (!list.length || state.busy) return;
@@ -161,17 +170,17 @@ async function upload(list, then = open) { // [[name, File]]
     $('stop').onclick = stop; await then({ batch });
   } catch (e) { $('stop').onclick = stop; show('work', false); await poll(); fail(e.message) }
 }
-const open = what => { lastOpen = what; again = open; return order('api/open', what) };
-const openMask = what => { lastOpen = what; again = openMask; return order('api/mask', what) };
+const open = async what => { if (!await mayDrop()) return; lastOpen = what; again = open; return order('api/open', what) };
+const openMask = async what => { if (!await mayDrop()) return; lastOpen = what; again = openMask; return order('api/mask', what) };
 $('mask-pick').onclick = () => $('input-mask').click();
 $('input-mask').onchange = e => { const list = [...e.target.files].map(f => [f.name, f]); e.target.value = ''; upload(list, openMask) };
 $('mask-browse').onclick = () => browse(openMask);
-$('mask-form').onsubmit = e => { e.preventDefault(); order('api/mask', { grow: +$('mask-grow').value }) };
-$('mask-off').onclick = () => order('api/mask');
+$('mask-form').onsubmit = async e => { e.preventDefault(); if (await mayDrop()) order('api/mask', { grow: +$('mask-grow').value }) };
+$('mask-off').onclick = async () => { if (await mayDrop()) order('api/mask') };
 $('pick-file').onclick = () => $('input-file').click();
 $('pick-folder').onclick = () => $('input-folder').click();
 for (const id of ['input-file', 'input-folder']) $(id).onchange = e => { const list = [...e.target.files].map(f => [f.webkitRelativePath || f.name, f]); e.target.value = ''; upload(list) };
-$('sample').onclick = () => order('api/sample');
+$('sample').onclick = async () => { if (await mayDrop()) order('api/sample') };
 $('stop').onclick = () => order('api/stop');
 
 async function dropped(items) { // files and whole folders
@@ -235,26 +244,29 @@ function askChoice({ option, choices }) {
 
 // ---- running
 function kindChanged() {
-  const raw = chosen('kind') === 'raw';
-  show('raw-options', raw); show('raw-more', raw); show('map-more', !raw);
+  const mine = byHand(), used = mine && $('use-map').checked, raw = chosen('kind') === 'raw' && !used;
+  show('use-map-row', mine); show('raw-options', raw); show('raw-more', raw); show('map-more', !raw && !used); show('run-note', !!state.edits?.graph.count);
   show('torch', raw && !about.torch && about.can_torch); show('no-torch', raw && !about.torch && !about.can_torch); $('run').disabled = !!state.busy || raw && !about.torch;
 }
+const byHand = () => { const m = state.edits?.map; return !!layers.map && !!m && (m.count > 0 || m.start === 'empty' || m.start === 'file') };
+const mapChanged = () => { kindChanged(); show('save-edits', !!(state.edits?.map.count || state.edits?.graph.count)) };
 for (const e of document.querySelectorAll('input[name=kind]')) e.onchange = kindChanged;
+$('use-map').onchange = kindChanged;
 $('model').onchange = () => { const m = about.models.find(m => m.id === $('model').value); $('licence').textContent = m ? `${m.megabytes} MB, downloaded once. Licence: ${m.licence.split('; ')[0]}.` : '' };
 $('probability').oninput = () => { $('probability-out').textContent = $('probability').value };
-$('run-panel').onsubmit = e => {
-  e.preventDefault();
+$('run-panel').onsubmit = e => { e.preventDefault(); run(byHand() && $('use-map').checked) };
+async function run(useMap) {
+  if (!useMap && chosen('kind') === 'raw' && !await mayDrop(true, false)) return;
   const d = layers.raw.dims[0], part = [0, 1, 2].map(k => [Math.floor(crop[k] * d[k]), Math.ceil(crop[k + 3] * d[k])]);
   order('api/run', {
-    kind: chosen('kind'), crop: part, model: $('model').value, vessels: chosen('vessels'), probability: +$('probability').value, thick: $('thick').checked, threshold: +$('threshold').value,
+    use_map: useMap, kind: chosen('kind'), crop: part, model: $('model').value, vessels: chosen('vessels'), probability: +$('probability').value, thick: $('thick').checked, threshold: +$('threshold').value,
     accuracy: $('accuracy').checked, grid: +$('grid').value || null, margin: +$('margin').value || 16, block: Math.max(100, 4 * +$('margin').value || 0), threads: +$('threads').value || null,
   });
-};
+}
 
 // ---- the graph
 // the links to draw: smooth walls need one set, and tubes and centrelines the other
-async function loadSet(g) {
-  const name = $('drawn').value === 'smooth' ? 'smooth' : 'exact';
+async function loadSet(g, name = $('drawn').value === 'smooth' ? 'smooth' : 'exact') {
   if (g.sets[name]) return;
   const [fine, fineIds, coarse, coarseIds] = await Promise.all(['fine', 'fine_ids', 'coarse', 'coarse_ids'].map(n => bytes(`api/graph/${name}_${n}`)));
   g.sets[name] = { blocks: g.blocks[name], fine: new Float32Array(fine), fineIds: new Uint32Array(fineIds), coarse: new Float32Array(coarse), coarseIds: new Uint32Array(coarseIds) };
@@ -265,7 +277,7 @@ async function nodesShown() {
   scene?.setMarks('nodes', $('nodes').checked);
 }
 async function loadGraph() {
-  pickVessel(null);
+  pickVessel(null); editor.graphChanged();
   if (seen.graph === null) { graph = null; flow = null; marks.clear(); scene?.setGraph(null); marksChanged(); return }
   const id = seen.graph, info = await get('api/graph/info');
   const [junctions, ends, table, partOf, endNodes] = await Promise.all(['junctions', 'ends', 'vessels', 'parts', 'end_nodes'].map(n => bytes(`api/graph/${n}`)));
@@ -277,7 +289,7 @@ async function loadGraph() {
   graph.range = info.radius_range.map(r => r * scale);
   await loadSet(graph);
   if (seen.graph !== id) return;
-  scene?.setGraph(graph); showFlow(); marksChanged();
+  scene?.setGraph(graph); showFlow(); marksChanged(); if (editor.on) loadExact();
   for (const n of ['junctions', 'ends']) scene?.setMarks(n, $(n).checked);
   if ($('nodes').checked) nodesShown();
   $('nodes-every').value = info.node_spacing === null ? '' : [...$('nodes-every').options].some(o => o.value === String(info.node_spacing)) ? String(info.node_spacing) : 'own';
@@ -392,6 +404,7 @@ function placeLabels() {
   }
 }
 function picked(hit, [x, y]) { // a click in the 3D view: a mark, or a vessel and its nearest open end
+  if (editor.on) { editor.click([x, y]); return }
   let best = 14, mark = null;
   if ($('graph-on').checked) for (const m of marks.values()) { const p = scene.place(m.at), d = p ? Math.hypot(p[0] - x, p[1] - y) : 1e9; if (d < best) { best = d; mark = m } }
   if (mark) { const v = mark.vessel ?? hit?.vessel; if (v !== undefined) pickVessel({ vessel: v, part: graph.partOf[v] }); choosePlace(mark.node); return }
@@ -563,6 +576,30 @@ for (const e of document.querySelectorAll('input[name=axis]')) e.onchange = () =
 $('slice-at').oninput = () => slices.go(+$('slice-at').value);
 $('slice-in').onclick = () => slices.scale(1.4); $('slice-away').onclick = () => slices.scale(1 / 1.4);
 
+// ---- changes by hand
+async function loadExact() { // the links and nodes as they are, which the tools for the graph work on
+  const g = graph; if (!g) return;
+  await loadSet(g, 'exact');
+  if (!g.spots) {
+    const at = new Float32Array(await bytes('api/graph/nodes')), used = new Uint8Array(at.length / 4), key = (a, o) => `${a[o]},${a[o + 1]},${a[o + 2]}`, places = new Set(), L = g.sets.exact.fine;
+    for (let o = 0; o < L.length; o += 4) places.add(key(L, o));
+    for (let i = 0; i < used.length; i++) used[i] = places.has(key(at, 4 * i));
+    g.links = Uint32Array.from(used.keys()).filter(i => used[i]); g.spots = at; // nodes without a vessel cannot be seen, so they are left out
+  }
+  if (graph === g) { slices.links = g.sets.exact.fine; editor.redraw() }
+}
+function setDrawn(style, nodes) {
+  const before = $('drawn').value; $('drawn').value = style; $('nodes').checked = nodes; nodesShown();
+  if (style !== before && graph) $('drawn').onchange();
+}
+editor = new Editor({
+  $, show, choose, chosen, get, order, fail, number, scene, slices, seen, refresh, looks, run, browse, download, setDrawn, loadExact, mapChanged,
+  get state() { return state }, get layers() { return layers }, get graph() { return graph },
+  closeVessel: () => pickVessel(null), isMap: () => chosen('kind') === 'map', threshold: () => +$('threshold').value || 0,
+  setGraph: on => { $('graph-on').checked = on; scene?.setGraphShown(on) },
+  pickMap: then => { $('input-map').onchange = e => { const list = [...e.target.files].map(f => [f.name, f]); e.target.value = ''; upload(list, then) }; $('input-map').click() },
+});
+
 // ---- start
 let page = null;
 if (shared) {
@@ -577,4 +614,4 @@ try {
   await poll();
   if (page) document.title = page.title;
 } catch (e) { fail(e.message); if (shared) show('empty', false) }
-globalThis.vascgraph = { scene, slices };
+globalThis.vascgraph = { scene, slices, editor };

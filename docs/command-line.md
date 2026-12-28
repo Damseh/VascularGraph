@@ -82,6 +82,7 @@ Each has its own `--help`.
 |---|---|
 | `vascgraph app [FILE]` | Opens the browser interface |
 | `vascgraph check` | Tests the installation. `--segment` includes finding vessels, with the model given as `--model` |
+| `vascgraph edit INPUT OUTPUT` | Adds and removes vessels in a vessel map or a graph |
 | `vascgraph flow GRAPH [OUTPUT]` | Sets sources and sinks, and saves a directed graph |
 | `vascgraph samples` | Lists the [sample scans](samples.md) |
 | `vascgraph demo [SAMPLE] [FOLDER]` | Makes the graph of a sample. `--model` sets the model for raw ones, and `--view` shows the result |
@@ -104,6 +105,44 @@ vascgraph batch scans --out results --segment vesselfm
 | `--segment`, `--dark`, `--probability`, `--scales`, `--spacing`, `--unit`, `--channel`, `--margin`, `--largest-part`, `--node-spacing` | As above, the same for all scans |
 
 It ends with 1 when a scan failed.
+
+## vascgraph edit
+
+```
+vascgraph edit INPUT OUTPUT [options]
+```
+
+[changes a vessel map or a graph by hand](editing.md). With an `OUTPUT` that ends in `.nii` or `.nii.gz` the input is a vessel map,
+and otherwise a saved graph. The changes are made in the order in which you write them, and each option can be used several times.
+A `PLACE` is `X,Y,Z` from the centre of the first voxel, in the unit of the voxel size, such as `10.5,20,3`.
+
+| Option | Meaning |
+|---|---|
+| `--edits FILE` | Make the changes in this `.json` file, which the browser interface saves |
+| `--radius R` | Radius of the brush, or of the new vessels. Without it, a new vessel takes it from the vessels that it joins |
+| `--quiet` | Print nothing but errors |
+
+For a vessel map:
+
+| Option | Meaning |
+|---|---|
+| `--paint PLACE ...` | Add voxels along a line through these places. Needs `--radius` |
+| `--erase PLACE ...` | Take voxels away along a line. Needs `--radius` |
+| `--flat AXIS` | Paint and erase only on the slice across `x`, `y` or `z` |
+| `--remove-piece PLACE` | Remove everything that is connected to the voxel at this place |
+| `--threshold T`, `--spacing X,Y,Z`, `--unit UNIT` | As for making a graph |
+
+For a graph:
+
+| Option | Meaning |
+|---|---|
+| `--list` | List the vessels with their nodes, the longest first. `--all` prints every line |
+| `--add POINT ...` | Add a vessel through these points: places, or for the first and the last also the number of a node to join |
+| `--follow VOLUME` | The new vessels follow the vessel in this image or vessel map |
+| `--dark` | Vessels in that image are darker than their surroundings |
+| `--remove VESSEL ...` | Remove these vessels. Name each by a node inside it, by two linked nodes such as `12-13`, or by a place near it |
+
+Node numbers are always those of the input file, also after a vessel was removed.
 
 ## vascgraph flow
 

@@ -114,6 +114,23 @@ class Pyramid:
         v = np.rint((a.astype("f4") - self.low) * (255 / (self.high - self.low)))
         return np.clip(np.nan_to_num(v, nan=0.0, posinf=255, neginf=0), 0, 255).astype("u1")
 
+    def update(self, box):
+        """Bring the smaller copies up to date after the voxels in ``box``, three slices, were changed."""
+        low, high = np.array([b.start for b in box]), np.array([b.stop for b in box])
+        for level, d in enumerate(self.dims):
+            if level:
+                f = [b // a for a, b in zip(self.factors[level - 1], self.factors[level])]
+                low, high = low // f, np.minimum(-(-high // f), d)
+                fine = tuple(
+                    slice(int(a * k), int(min(b * k, n)))
+                    for a, b, k, n in zip(low, high, f, self.dims[level - 1])
+                )
+                self.levels[level][tuple(map(slice, low, high))] = _shrink(self._read(level - 1, fine), f)
+            for at in np.ndindex(*(-(-high // BRICK) - low // BRICK)):
+                k = tuple(low // BRICK + at)
+                whole = tuple(slice(int(b) * BRICK, min(n, (int(b) + 1) * BRICK)) for b, n in zip(k, d))
+                self.maxima[level][k] = self._read(level, whole).max()
+
     def brick(self, level, x, y, z) -> bytes:
         dims, grid = self.dims[level], self.grids[level]
         at = (z, y, x)

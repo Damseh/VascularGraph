@@ -27,6 +27,13 @@ def _pairs(graph):
     return two, link[order[first[two]]], link[order[first[two] + 1]]
 
 
+def link_vessels(graph: VesselGraph) -> tuple[int, np.ndarray]:
+    """The number of vessels between branch points, and the vessel of each link."""
+    m = graph.n_edges
+    _, a, b = _pairs(graph)
+    return connected_components(coo_matrix((np.ones(len(a), "i1"), (a, b)), (m, m)), directed=False)
+
+
 def vessels(graph: VesselGraph) -> dict:
     """Measurements of each vessel between branch points, and the vessel of each link.
 
@@ -38,8 +45,7 @@ def vessels(graph: VesselGraph) -> dict:
         return dict(
             link=np.zeros(0, "u4"), length=zero, radius=zero, volume=zero, tortuosity=zero, links=zero
         )
-    _, a, b = _pairs(graph)
-    n, label = connected_components(coo_matrix((np.ones(len(a), "i1"), (a, b)), (m, m)), directed=False)
+    n, label = link_vessels(graph)
     d = graph.edge_lengths
     r0, r1 = graph.radii[graph.edges[:, 0]], graph.radii[graph.edges[:, 1]]
     length = np.bincount(label, d, n)

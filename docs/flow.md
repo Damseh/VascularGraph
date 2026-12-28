@@ -1,7 +1,7 @@
 ---
 title: Blood flow direction
 parent: Guides
-nav_order: 7
+nav_order: 8
 ---
 
 # Blood flow direction
@@ -101,4 +101,4 @@ turn it round. `flow.certain` tells the two apart.
 > **The flow and pressure here are not a simulation.** They assume the same pressure at all sources, the same at all sinks, and blood
 > of constant viscosity. Use them for the directions, and set real pressures in your simulation.
 
-Broken vessels in the graph look like ends, so blood stops there. Repair the vessel map first where it matters.
+Broken vessels in the graph look like ends, so blood stops there. [Join them by hand](editing.md) where it matters.

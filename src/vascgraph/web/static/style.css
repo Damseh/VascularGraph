@@ -52,6 +52,10 @@ main{display:flex;flex-direction:column;min-height:0}
 #legend{position:absolute;left:16px;bottom:16px;display:flex;gap:10px;align-items:center;font-size:14px;pointer-events:none;text-shadow:0 0 4px #000}#legend i{width:140px;height:10px;border-radius:5px}
 #display,#vessel{position:absolute;right:12px;width:232px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:14px}
 #display{top:12px;max-height:calc(100% - 24px);overflow-y:auto;gap:6px}#display h2{margin:4px 0}#volume-display,#graph-display{display:grid;gap:6px;margin-bottom:8px}#display .choice label{padding:0 10px}
+#edit{position:absolute;left:12px;top:12px;width:232px;max-height:calc(100% - 24px);overflow-y:auto;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:14px;gap:10px}#edit h2{margin:0}#edit .choice label{padding:0 8px}#edit :is(#edit-map,#edit-graph,#map-start,#map-tools,#add-panel,#remove-panel,#brush-row){display:grid;gap:8px}#add-help,#remove-help{font-size:14px;min-height:4.4em}#edit-graph>.row,#edit-graph>.quiet{border-top:1px solid var(--line);padding-top:10px}#edit-graph>.quiet{border:0;padding:0}
+#edit-close{position:absolute;right:6px;top:6px;border:0;min-height:32px;padding:0 10px;font-size:18px}#edit-on[aria-expanded=true]{background:var(--ink);color:var(--bg)}
+#over{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}body.slices #over{display:none}#slice.tool{cursor:crosshair}body.editing #space canvas{cursor:crosshair}body.editing :is(#legend,#level-legend){left:264px;bottom:52px}
+body.slices.editing #edit{max-height:calc(100% - 80px)}body.slices.editing #slice{left:256px;width:calc(100% - 256px)}body.slices.editing:not(.wide) #slice{width:calc(100% - 512px)}
 #vessel{left:16px;right:auto;top:16px}#vessel-close{position:absolute;right:6px;top:6px;border:0;min-height:32px;padding:0 10px;font-size:18px}
 #crop{display:grid;gap:2px}#crop div{display:grid;grid-template-columns:14px 1fr 1fr;gap:8px;align-items:center;font-size:14px}
 body.slices:not(.wide) #slice{width:calc(100% - 256px)}#levels,#see,#crop-display{display:grid;gap:6px}body.slices #display{max-height:calc(100% - 80px)}body.slices #legend{display:none}
@@ -72,5 +76,5 @@ form.row{flex-direction:row}.files{display:grid;grid-template-columns:84px 1fr;g
 #bar{position:absolute;right:268px;bottom:16px;display:grid;justify-items:center;gap:4px;font-size:14px;pointer-events:none;text-shadow:0 0 4px #000}#bar i{height:4px;background:currentColor}body.wide #bar{right:16px}
 #space.white~#bar,#space.white~#legend{color:#17191f;text-shadow:0 0 4px #fff}
 #shared-notes{white-space:pre-wrap;overflow-wrap:anywhere}#shared-method{font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
-body.shared :is(.step,#open-panel,#run-panel,#nodes-form,#largest-form,#share-open,#share-help,#save-all,#files-graph,#files-surface,#save-map,#flow-find,#flow-change,#flow-help){display:none!important}
-@media(max-width:820px){html,body{height:auto}body{display:block}aside{border-right:0;overflow:visible}main{height:85vh;border-top:1px solid var(--line)}#display{width:200px}#bar{right:216px}button,.button,.choice label{min-height:44px}}
+body.shared :is(.step,#open-panel,#run-panel,#nodes-form,#largest-form,#share-open,#share-help,#save-all,#files-graph,#files-surface,#save-map,#save-edits,#edit-on,#flow-find,#flow-change,#flow-help){display:none!important}
+@media(max-width:820px){html,body{height:auto}body{display:block}aside{border-right:0;overflow:visible}main{height:85vh;border-top:1px solid var(--line)}#display{width:200px}body.slices.editing:not(.wide) #slice{left:0;width:100%}#bar{right:216px}button,.button,.choice label{min-height:44px}}

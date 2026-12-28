@@ -669,3 +669,234 @@ def test_lost_marks_are_told(page, two_trees):
     assert page.wait()["flow"]
     page.post("/api/largest", dict(only=True))
     assert any("not in the largest part" in t for t in page.wait()["notes"])
+
+
+# ---- changes by hand
+
+
+def follow_edits(page):
+    return page.get("/api/state")["edits"]
+
+
+def test_smaller_copies_follow_a_change():
+    rng = np.random.default_rng(3)
+    a = (rng.random((70, 131, 200)) > 0.7).astype("u1")
+    p = Pyramid(a, (1, 1, 2), threshold=0)
+    for box in ((slice(3, 9), slice(60, 70), slice(5, 6)), (slice(60, 70), slice(100, 131), slice(120, 200))):
+        a[box] = rng.random(a[box].shape) > 0.2 if box[0].start == 3 else 0
+        p.update(box)
+    q = Pyramid(a, (1, 1, 2), threshold=0)
+    for one, two in zip(p.levels[1:], q.levels[1:]):
+        np.testing.assert_array_equal(one, two)
+    for one, two in zip(p.maxima, q.maxima):
+        np.testing.assert_array_equal(one, two)
+
+
+def test_changing_the_vessel_map(page, tree, tree_file):
+    page.post("/api/open", dict(path=str(tree_file)))
+    page.wait()
+    page.post("/api/spacing", dict(spacing=[2, 2, 2], unit="um"))
+    page.wait()
+    page.post("/api/edit/map/start", dict(how="copy"))
+    state = page.wait()
+    layer = state["layers"]["map"]
+    whole = tree[0].astype("u1")
+    plane = lambda z: np.frombuffer(page.get(f"/api/slice/{layer}?axis=z&index={z}"), "u1").reshape(whole.shape[1:]) > 0
+    np.testing.assert_array_equal(plane(30), whole[30] > 0)
+    # the page counts in voxels here, and the change is in micrometres
+    got = json.loads(page.post("/api/edit/map/paint", dict(points=[[2, 3, 30], [9, 3, 30]], radius=1.5, flat="z")))
+    want = vascgraph.paint(vascgraph.Volume(whole, (2, 2, 2)), [(4, 6, 60), (18, 6, 60)], 3, flat="z").data
+    np.testing.assert_array_equal(plane(30), want[30] > 0)
+    np.testing.assert_array_equal(plane(29), whole[29] > 0)
+    assert got["box"][2::3] == [30, 31] and got["edits"]["map"] == dict(count=1, undo=1, redo=0, start="copy")
+    spot = np.argwhere(whole)[0][::-1].tolist()
+    page.post("/api/edit/map/remove-piece", dict(at=spot))
+    assert page.server.session.layers["map"][1].volume.data.sum() < want.sum()
+    page.post("/api/edit/map/undo")
+    np.testing.assert_array_equal(page.server.session.layers["map"][1].volume.data, want)
+    page.post("/api/edit/map/undo")
+    np.testing.assert_array_equal(page.server.session.layers["map"][1].volume.data, whole)
+    assert page.ask("POST", "/api/edit/map/undo", {})[0].status == 400
+    page.post("/api/edit/map/redo")
+    # the file that is open was not touched, and the graph can be made from the changed map
+    np.testing.assert_array_equal(np.load(tree_file), whole)
+    page.post("/api/run", dict(kind="map", use_map=True))
+    page.wait()
+    made = page.server.session.graph
+    assert len(made.info["map_edits"]["edits"]) == 1 and made.info["spacing"]
+    again = vascgraph.edit(vascgraph.Volume(whole, (2, 2, 2), "um"), json.loads(page.get("/api/export/edits")))
+    np.testing.assert_array_equal(again.data, want)
+    with zipfile.ZipFile(io.BytesIO(page.get("/api/export/all"))) as z:
+        text = z.read("how_this_was_made.txt").decode()
+        assert "tree_edits.json" in z.namelist() and "vascgraph.edit(vessels, 'tree_edits.json')" in text
+
+
+def test_an_empty_map_and_one_from_a_file(page, tree, tree_file, tmp_path):
+    raw = tmp_path / "raw.npy"
+    np.save(raw, (tree[0] * 90.0 + np.random.default_rng(0).normal(20, 5, tree[0].shape)).astype("f4"))
+    page.post("/api/open", dict(path=str(raw)))
+    page.wait()
+    assert page.ask("POST", "/api/edit/map/paint", dict(points=[[1, 1, 1]], radius=1))[0].status == 400
+    page.post("/api/edit/map/start", dict(how="empty"))
+    page.wait()
+    page.post("/api/run", dict(kind="raw", use_map=True))
+    assert "empty" in page.wait()["error"]
+    page.post("/api/edit/map/paint", dict(points=[[5, 20, 20], [40, 20, 20]], radius=3))
+    page.post("/api/run", dict(kind="raw", use_map=True))
+    assert not page.wait()["error"] and len(page.server.session.graph.ends) == 2
+    page.post("/api/edit/map/start", dict(how="file", path=str(tree_file)))
+    page.wait()
+    np.testing.assert_array_equal(page.server.session.layers["map"][1].volume.data, tree[0])
+    small = tmp_path / "small.npy"
+    np.save(small, np.ones((4, 4, 4), "u1"))
+    page.post("/api/edit/map/start", dict(how="file", path=str(small)))
+    assert "4 x 4 x 4" in page.wait()["error"]
+
+
+def test_rays_find_the_vessels(page):
+    data = np.zeros((40, 40, 40), "u1")
+    data[:, 10:17, 18:23] = 1
+    session = page.server.session
+    session.show(vascgraph.Volume(data, (1, 1, 1), "um"))
+    layer = page.wait()["layers"]["raw"]
+    ask = lambda rays, reach, high=(1e9,) * 3: json.loads(
+        page.post(f"/api/rays/{layer}", dict(rays=rays, low=[-1e9] * 3, high=high, reach=reach))
+    )
+    down = [20, -50, 7, 0, 1, 0]
+    hit, miss = ask([down, [5, -50, 7, 0, 1, 0]], 100)
+    assert miss is None and hit["at"] == pytest.approx([20, 13, 7], abs=0.6)
+    assert ask([down], 1)[0]["at"][1] == pytest.approx(10.5, abs=0.6)
+    assert ask([down], 1, (1e9, 9, 1e9)) == [None]  # the crop hides it
+
+
+def test_changing_the_graph(page, graph):
+    session = page.server.session
+    longest = max(range(len(graph.vessels())), key=lambda i: graph.vessels()[i]["length"])
+    session.show(graph=graph)
+    page.wait()
+    lengths = np.frombuffer(page.get("/api/graph/vessels"), "f4").reshape(-1, 4)[:, 0]
+    longest = int(lengths.argmax())
+    page.post("/api/edit/graph/remove", dict(vessels=[longest]))
+    assert page.wait()["error"] is None
+    assert session.graph.total_length == pytest.approx(graph.total_length - lengths[longest], rel=1e-5)
+    page.post("/api/edit/graph/undo")
+    assert page.wait()["edits"]["graph"] == dict(count=0, undo=0, redo=1)
+    assert session.graph.n_edges == graph.n_edges
+    page.post("/api/edit/graph/redo")
+    page.wait()
+    end = int(session.graph.ends[0])
+    k = session.scale()
+    there = ((session.graph.positions[end] + [4, 3, 9]) * k).tolist()
+    order = dict(points=[dict(node=end), there], radius=1.5)
+    line = np.array(json.loads(page.post("/api/edit/graph/trace", order)))
+    np.testing.assert_allclose(line[-1, :3], there)
+    before = session.graph.n_nodes
+    page.post("/api/edit/graph/add", order)
+    assert page.wait()["edits"]["graph"]["count"] == 2 and session.graph.n_nodes == before + len(line) - 1
+    np.testing.assert_allclose(session.graph.radii[-1], 1.5)
+    again = vascgraph.edit(graph, json.loads(page.get("/api/export/edits")))
+    np.testing.assert_allclose(again.positions, session.graph.positions)
+    for bad in (dict(points=[dict(node=10**9), there]), dict(points=[dict(node=end)])):
+        page.ask("POST", "/api/edit/graph/add", bad)
+        page.wait()
+    assert session.graph.n_nodes == before + len(line) - 1
+
+
+@pytest.mark.parametrize("step", [0.5, 1, 4, 1000])
+def test_the_right_vessel_goes_when_other_nodes_are_shown(page, two_trees, step):
+    volume, whole = two_trees
+    session = page.server.session
+    session.show(volume, whole)
+    page.wait()
+    page.post("/api/largest", dict(only=True))
+    page.wait()
+    page.post("/api/nodes", dict(spacing=step))
+    page.wait()
+    shown = session.graph
+    lengths = session.vessels["length"].copy()
+    for v in range(len(lengths)):
+        rows = shown.edges[session.vessels["link"] == v]
+        ends = shown.positions[np.unique(rows)[shown.degrees[np.unique(rows)] != 2]]
+        page.post("/api/edit/graph/remove", dict(vessels=[v]))
+        assert page.wait()["error"] is None
+        gone = [w for w in whole.vessels() if not _has(session.made, whole, w)]
+        assert len(gone) == 1
+        for p in ends:
+            assert np.linalg.norm(whole.positions[gone[0]["nodes"][[0, -1]]] - p, axis=1).min() < 1e-6
+        page.post("/api/edit/graph/undo")
+        page.wait()
+        assert session.about["node_spacing"] == step and session.about["largest"]
+
+
+def _has(graph, whole, vessel):
+    n = vessel["nodes"]
+    middle = whole.positions[n[len(n) // 2 - 1 : len(n) // 2 + 1]].mean(0)
+    a, b = (graph.positions[graph.edges[:, i]] for i in (0, 1))
+    return np.linalg.norm((a + b) / 2 - middle, axis=1).min() < 1e-9
+
+
+def test_directions_follow_changes_of_the_graph(page, graph):
+    session = page.server.session
+    session.show(graph=graph)
+    page.wait()
+    ends = graph.ends.tolist()
+    page.post("/api/direct", dict(sources=ends[:1], sinks=ends[1:]))
+    page.wait()
+    link = session.vessels["link"]
+    vessel = int(link[(graph.edges == ends[-1]).any(1)][0])
+    page.post("/api/edit/graph/remove", dict(vessels=[vessel]))
+    state = page.wait()
+    assert state["flow"] and any("source" in n for n in state["notes"])
+    assert session.flow.n_nodes == session.graph.n_nodes and len(session.flow.sinks) == len(ends) - 2
+    page.post("/api/edit/graph/undo")
+    page.wait()
+    assert session.flow.sinks == sorted(ends[1:]) and session.flow.sources == ends[:1]
+    assert b"vascgraph.edit" not in page.post("/api/share", dict(image=False))
+
+
+def test_making_the_graph_again_can_be_undone(page, tree_file):
+    session = page.server.session
+    page.post("/api/open", dict(path=str(tree_file)))
+    page.wait()
+    page.post("/api/run", dict(kind="map"))
+    page.wait()
+    page.post("/api/edit/graph/remove", dict(vessels=[0]))
+    made = page.wait()["made"]
+    changed = session.graph
+    page.post("/api/run", dict(kind="map"))
+    state = page.wait()
+    assert state["made"] != made and state["edits"]["graph"]["count"] == 0
+    page.post("/api/edit/graph/undo")
+    assert page.wait()["edits"]["graph"]["count"] == 1 and session.graph.n_edges == changed.n_edges
+
+
+def test_changing_vessels_that_a_model_found(page, tree, tree_file, monkeypatch):
+    from vascgraph import segmentation
+
+    calls = []
+
+    def found(volume, *, spacing, unit, progress=None, **how):
+        calls.append(volume.data.shape)
+        return vascgraph.Volume((volume.data > 0).astype("u1"), spacing, unit)
+
+    monkeypatch.setattr(segmentation, "segment", found)
+    page.post("/api/open", dict(path=str(tree_file)))
+    page.wait()
+    z, y, x = tree[0].shape
+    order = dict(kind="raw", crop=[[10, x], [0, y], [5, z]])
+    page.post("/api/run", order)
+    state = page.wait()
+    assert not state["error"] and state["edits"]["map"]["start"] == "segment"
+    page.post("/api/edit/map/paint", dict(points=[[15, 20, 25]], radius=2))
+    data = page.server.session.layers["map"][1].volume.data
+    assert data.shape == (z - 5, y, x - 10) and data[20, 20, 5] == 1  # places count from the whole volume
+    page.post("/api/run", dict(order, use_map=True))
+    page.wait()
+    info = page.server.session.graph.info
+    assert len(calls) == 1 and info["segmentation"]["model"] == "vesselfm"
+    assert info["map_edits"]["edits"][0]["points"] == [[5, 20, 20]]
+    assert page.server.session.graph.positions[:, 0].min() > 9
+    again = vascgraph.edit(tree[0][5:, :, 10:], json.loads(page.get("/api/export/edits")))
+    np.testing.assert_array_equal(again.data, data)
+    page.post("/api/run", order)  # find them again: the changes go
+    assert page.wait()["edits"]["map"]["count"] == 0 and len(calls) == 2

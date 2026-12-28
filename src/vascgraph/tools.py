@@ -1,4 +1,4 @@
-"""The commands vascgraph check, samples, demo, batch, compare and flow."""
+"""The commands vascgraph check, samples, demo, batch, compare, edit and flow."""
 
 from __future__ import annotations
 
@@ -10,11 +10,14 @@ from dataclasses import asdict
 from .assistant import ask_ai
 from .check import check
 from .compare import compare
+from .editing import as_map, change_map
+from .editing import edit as make_changes
 from .graph import load
+from .io import read_volume
 from .openings import VESSELS, _end_radii, suggest_openings
 from .pipeline import FILES, process, process_folder
 from .samples import SAMPLES, sample, sample_mask
-from .segmentation import MODELS
+from .segmentation import MODELS, save_volume
 
 _ERRORS = (OSError, ValueError, TypeError, ImportError, RuntimeError, MemoryError)
 
@@ -367,7 +370,237 @@ def _flow(argv):
     return _guard(work)
 
 
+def _where(text):
+    """A node, two linked nodes such as 12-13, or a place such as 10.5,20,3."""
+    if text.isdecimal():
+        return int(text)
+    pair = text.split("-")
+    if len(pair) == 2 and all(t.isdecimal() for t in pair):
+        return tuple(map(int, pair))
+    try:
+        place = tuple(float(t) for t in text.split(","))
+    except ValueError:
+        place = ()
+    if len(place) != 3:
+        raise argparse.ArgumentTypeError(
+            f"expected a node such as 12, or a place such as 10.5,20,3; got {text}"
+        )
+    return place
+
+
+class _Step(argparse.Action):
+    """Keep the changes in the order in which they were written."""
+
+    def __call__(self, parser, options, values, name=None):
+        options.steps = [*(options.steps or []), (self.dest, values)]
+
+
+_ON_MAP, _ON_GRAPH = ("paint", "erase", "remove_piece"), ("add", "remove")
+
+
+def _edit(argv) -> int:
+    from .__main__ import _three
+
+    p = argparse.ArgumentParser(
+        prog="vascgraph edit",
+        description="Change a vessel map or a graph by hand. With an output that ends in .nii or .nii.gz the input is a vessel "
+        "map, and otherwise a graph.",
+        epilog="The changes are made in the order in which you write them. A PLACE is X,Y,Z from the centre of the first voxel, in "
+        "the unit of the voxel size, such as 10.5,20,3. A NODE is a number.",
+    )
+    p.add_argument("input", help="a vessel map, or a graph that vascgraph made: .npz, .json or .swc")
+    p.add_argument(
+        "output",
+        nargs="?",
+        help="vessel map: .nii or .nii.gz. Graph: .npz, .json, .csv, .graphml, .vtp or .swc",
+    )
+    p.add_argument(
+        "--edits",
+        metavar="FILE",
+        action=_Step,
+        help="make the changes in this .json file, which the browser interface saves",
+    )
+    p.add_argument(
+        "--radius",
+        type=float,
+        metavar="R",
+        help="of the brush, or of the new vessels (default for these: from the vessels they join)",
+    )
+    g = p.add_argument_group("vessel map")
+    g.add_argument(
+        "--paint",
+        type=_where,
+        nargs="+",
+        action=_Step,
+        metavar="PLACE",
+        help="add voxels along a line through these places; needs --radius",
+    )
+    g.add_argument(
+        "--erase",
+        type=_where,
+        nargs="+",
+        action=_Step,
+        metavar="PLACE",
+        help="take voxels away; needs --radius",
+    )
+    g.add_argument(
+        "--flat", choices=("x", "y", "z"), help="paint and erase only on the slice across this axis"
+    )
+    g.add_argument(
+        "--remove-piece",
+        type=_where,
+        action=_Step,
+        metavar="PLACE",
+        help="remove the connected piece at this place",
+    )
+    g.add_argument("--threshold", type=float, default=0, help="voxels above this are vessel (default 0)")
+    g.add_argument(
+        "--spacing",
+        type=_three(float, "the voxel size"),
+        metavar="X,Y,Z",
+        help="voxel size; replaces the one in the file",
+    )
+    g.add_argument("--unit", help="name of the length unit")
+    g = p.add_argument_group("graph")
+    g.add_argument(
+        "--list", action="store_true", help="list the vessels with their nodes, the longest first, and stop"
+    )
+    g.add_argument(
+        "--add",
+        type=_where,
+        nargs="+",
+        action=_Step,
+        metavar="NODE|PLACE",
+        help="add a vessel through these points. A node is only possible at its start and end",
+    )
+    g.add_argument(
+        "--follow",
+        metavar="VOLUME",
+        help="new vessels follow the vessel in this image or vessel map (default: straight lines)",
+    )
+    g.add_argument(
+        "--dark", action="store_true", help="vessels in the --follow image are darker than their surroundings"
+    )
+    g.add_argument(
+        "--remove",
+        type=_where,
+        nargs="+",
+        action=_Step,
+        metavar="VESSEL",
+        help="remove these vessels, each named by a node inside it, by two linked nodes such as 12-13, or by a place near it",
+    )
+    p.add_argument("--all", action="store_true", help="print every line of a long list")
+    p.add_argument("--quiet", action="store_true", help="print nothing but errors")
+    p.set_defaults(steps=None)
+    a = p.parse_args(argv)
+    steps = a.steps or []
+    names = {name for name, _ in steps}
+    if not a.list and not a.output:
+        p.error("name an output file, or use --list")
+    if not a.list and not steps:
+        p.error("name at least one change")
+    is_map = bool(a.output) and a.output.lower().endswith((".nii", ".nii.gz"))
+    if (
+        a.output
+        and not is_map
+        and not a.output.lower().endswith((".csv", ".npz", ".json", ".graphml", ".vtp", ".swc"))
+    ):
+        p.error(
+            "the output must end in .nii or .nii.gz for a vessel map, or in .csv, .npz, .json, .graphml, .vtp or .swc for a graph"
+        )
+    for name in sorted(names & {*(_ON_GRAPH if is_map else _ON_MAP)}):
+        p.error(
+            f"--{name.replace('_', '-')} is for a {'graph' if is_map else 'vessel map'}, and {a.output} is not one"
+        )
+    if names & {"paint", "erase"} and a.radius is None:
+        p.error("--paint and --erase need --radius")
+    if (a.dark or a.follow) and "add" not in names:
+        p.error("--follow and --dark need --add")
+    if a.dark and not a.follow:
+        p.error("--dark needs --follow")
+
+    def places(values):
+        if any(not isinstance(v, tuple) or len(v) != 3 for v in values):
+            raise ValueError("a vessel map has no nodes: give places such as 10.5,20,3")
+        return values
+
+    def on_map():
+        v = as_map(read_volume(a.input), a.threshold)
+        if a.spacing:
+            v.spacing = a.spacing
+        if a.unit:
+            v.unit = a.unit
+        before = int(v.data.sum())
+        for name, values in steps:
+            if name == "edits":
+                v = make_changes(v, values)
+                continue
+            if name == "remove_piece":
+                change = dict(do="remove piece", at=places([values])[0])
+            else:
+                change = dict(do=name, points=places(values), radius=a.radius, flat=a.flat)
+            change_map(v.data, v.spacing or (1.0, 1.0, 1.0), change)
+        path = save_volume(v, a.output)
+        if not a.quiet:
+            print(f"{before} vessel voxels before, {int(v.data.sum())} now\nwrote {path}")
+        return 0
+
+    def on_graph():
+        graph = load(a.input)
+        if a.list:
+            rows = sorted(graph.vessels(), key=lambda v: -v["length"])
+            unit = {"voxel": "voxels"}.get(graph.unit, graph.unit)
+            print(
+                f"{'from node':>9}  {'to node':>8}  {'inside':>12}  {'length':>8}  {'radius':>8}  middle in {unit}"
+            )
+            shown = rows if a.all else rows[:25]
+            for v in shown:
+                n = v["nodes"].tolist()
+                inside = str(n[len(n) // 2]) if len(n) > 2 else f"{n[0]}-{n[1]}"
+                at = ",".join(f"{x:.1f}" for x in graph.positions[n[len(n) // 2]])
+                print(
+                    f"{n[0]:9d}  {n[-1]:8d}  {inside:>12}  {v['length']:8.4g}  {v['mean_radius']:8.3g}  {at}"
+                )
+            if len(rows) > len(shown):
+                print(f"and {len(rows) - len(shown)} more; --all prints them")
+            return 0
+        follow = read_volume(a.follow) if a.follow else None
+        # every number means a node of the graph in the file, also after vessels were removed
+        given = graph
+        for name, values in steps:
+            if name == "edits":
+                graph = make_changes(graph, values)
+            elif name == "add":
+                ends = [_still_there(given, graph, v) if isinstance(v, int) else v for v in values]
+                graph = graph.add_vessel(ends, a.radius, follow=follow, dark=a.dark)
+            else:
+                graph = graph.remove_vessels([_as_place(given, v) for v in values])
+        files = graph.save(a.output)
+        if not a.quiet:
+            print(f"{graph}\nwrote {', '.join(map(str, files))}")
+        return 0
+
+    return _guard(on_map if is_map else on_graph)
+
+
+def _still_there(given, graph, node):
+    """The number that a node of the graph in the file has now."""
+    if not 0 <= node < given.n_nodes:
+        raise ValueError(f"there is no node {node}")
+    same = (graph.positions == given.positions[node]).all(1).nonzero()[0]
+    if not len(same):
+        raise ValueError(f"node {node} went with a vessel that was removed")
+    return int(same[0])
+
+
+def _as_place(given, vessel):
+    from .editing import _link_place
+
+    return tuple(_link_place(given, vessel)) if isinstance(vessel, int) or len(vessel) == 2 else vessel
+
+
 COMMANDS = {
+    "edit": _edit,
     "flow": _flow,
     "check": _check,
     "samples": _samples,

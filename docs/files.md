@@ -20,6 +20,8 @@ files.
 
 Nodes are numbered from 0. Positions are x, y, z from the centre of the first voxel, in the unit of the graph.
 
+The browser interface also saves `NAME_edits.json` when you [changed something by hand](editing.md#make-the-same-changes-again).
+
 ## Tables
 
 `graph.save("vessels.csv")` writes two tables. The unit is part of the column names, here `um`.

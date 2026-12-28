@@ -63,16 +63,31 @@ def method(session) -> str:
         name = "part" if info.get("crop") else "volume"
         if mask:
             size += ", mask=inside"
+        by_hand = info.get("map_edits")
+        if by_hand and by_hand["how"] != "segment":
+            how = None
         if how:
             out.append(
                 f"Vessels found with: {how['model']}, vessels {how['vessels']}, probability above {how['threshold']:g}"
             )
             code.append(f"vessels = vascgraph.segment({name}, {size}, model={how['model']!r}, vessels={how['vessels']!r}, "
                         f"threshold={how['threshold']:g}, scales={tuple(how['scales'])})")  # fmt: skip
+            if by_hand:
+                _map_by_hand(session, by_hand, name, out, code)
             code.append("graph = vascgraph.extract(vessels)")
+        elif by_hand:
+            _map_by_hand(session, by_hand, name, out, code)
+            spacing = tuple(float(v) for v in source["spacing"])
+            code.append(f"graph = vascgraph.extract(vessels, spacing={spacing}, unit={g.unit!r})")
         else:
             more = "".join(f", {k}={v!r}" for k, v in (info.get("options") or {}).items())
             code.append(f"graph = vascgraph.extract({name}, {size}{more})")
+    changes = session.edits()["graph"]
+    if changes:
+        added = sum(e["do"] == "add vessel" for e in changes)
+        gone = sum(len(e["at"]) for e in changes if e["do"] == "remove vessels")
+        out.append(f"Changed by hand: vessels added: {added}, vessels removed: {gone}")
+        code.append(f"graph = vascgraph.edit(graph, {session.stem + '_edits.json'!r})")
     kept = info.get("largest_part")
     if kept:
         out.append(
@@ -102,6 +117,35 @@ def method(session) -> str:
     out.append("The vessels are drawn with smooth walls. All numbers come from the graph itself.")
     text = "\n".join(out)
     return text + ("\n\nThe same in Python:\n\n" + "\n".join(code) + "\n" if len(code) > 1 else "\n")
+
+
+def _map_by_hand(session, start, name, out, code):
+    """What was done to the vessel map by hand, in words and as code."""
+    many = lambda do: sum(e["do"] == do for e in start["edits"])
+    word = dict(segment="the vessels that were found", copy="the vessel map", empty="an empty vessel map",
+                file=start.get("name"))[start["how"]]  # fmt: skip
+    pieces = many("remove piece")
+    out.append(
+        f"Vessel map: {word}, changed by hand. Strokes that add: {many('paint')}, strokes that erase: {many('erase')}, "
+        f"pieces removed: {pieces}"
+    )
+    limit = f" > {start['threshold']:g}" if start.get("threshold") else ""
+    if start["how"] == "file":
+        read = "".join(f", {k}={v!r}" for k, v in (start.get("read") or {}).items())
+        code.append(f"vessels = vascgraph.read_volume({start['name']!r}{read}).data{limit}")
+    elif start["how"] == "empty":
+        code.append("vessels = 0 * volume.data")
+    elif start["how"] == "copy":
+        code.append(f"vessels = volume.data{limit}")
+    if start["how"] != "segment":  # the brush needs the voxel size
+        spacing = tuple(float(v) for v in session.source["spacing"])
+        code.append(f"vessels = vascgraph.Volume(vessels, {spacing}, {session.source['unit']!r})")
+    if start["edits"]:
+        code.append(f"vessels = vascgraph.edit(vessels, {session.stem + '_edits.json'!r})")
+    if name == "part" and start["how"] != "segment":
+        crop = session.graph.info["crop"]
+        cut = ", ".join(f"{int(lo)}:{int(hi)}" for lo, hi in crop[::-1])
+        code.append(f"vessels = vessels.data[{cut}]")
 
 
 def _part(session, name):
@@ -227,7 +271,7 @@ def _program() -> str:
     """The modules of the page as one program. Each becomes a function, so that their names cannot clash."""
     files = {
         "core": "vendor/three.core.min.js", "three": "vendor/three.module.min.js", "scene": "scene.js",
-        "slices": "slices.js", "shared": "shared.js", "app": "app.js",
+        "slices": "slices.js", "shared": "shared.js", "edit": "edit.js", "app": "app.js",
     }  # fmt: skip
     found = {Path(f).name: k for k, f in files.items()}
     out = []
