@@ -125,8 +125,11 @@ graph.save("vessels.csv")
 **Samples.** Four small scans of real vessels come with the package, and `vascgraph samples` lists them:
 
 ```python
-scan = vascgraph.sample("two-photon")       # also "two-photon-map", "light-sheet", "mra", and "mra-head" as a download
+scan = vascgraph.sample("two-photon")       # also "two-photon-map", "light-sheet", "mra"
 ```
+
+Two whole heads are downloaded when you ask for them: `"mra-head"` (28 MB), and `"mra-kitware"` (26 MB), which is from the
+data of the paper and may not be passed on. `vascgraph.sample_mask(name)` gives a brain mask for each.
 
 The [`examples`](examples) folder has a script for each and a [notebook with pictures](examples/quick_start.ipynb).
 Their sources and licences are in [`SOURCES.md`](src/vascgraph/data/SOURCES.md).

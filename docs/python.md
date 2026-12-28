@@ -18,7 +18,7 @@ parts work together.
 - **The graph:** [`VesselGraph`](#vesselgraph), [`load`](#load), [`compare`](#compare)
 - **Surfaces:** [`SurfaceMesh`](#surfacemesh)
 - **The browser interface:** [`view`](#view)
-- **Try it out:** [`check`](#check), [`sample`](#sample), [`SAMPLES`](#samples), [`synthetic_vessels`](#synthetic_vessels)
+- **Try it out:** [`check`](#check), [`sample`](#sample), [`sample_mask`](#sample_mask), [`SAMPLES`](#samples), [`synthetic_vessels`](#synthetic_vessels)
 
 ## read_volume
 
@@ -561,9 +561,20 @@ One of the sample scans, as a `Volume`. `vascgraph.SAMPLES` lists them.
 
 A raw one goes to `segment` first. `"two-photon-map"` goes straight to `extract`.
 
+## sample_mask
+
+```python
+sample_mask(name)
+```
+
+A brain mask for a sample of a whole head, for `segment(..., mask=...)`. None for the other samples.
+
+For `"mra-head"` it follows the brain. For `"mra-kitware"` it is an ellipsoid of about the size of the brain,
+so a little of the scalp can stay and a few vessels at the border can be missing.
+
 ## SAMPLES
 
-The sample scans, by name. Each one has `title`, `raw` (True for an image that must be segmented), `source`, `licence` and `extract_options`, the settings of `extract` that suit it. [Samples and quick test](samples.md) describes them: `two-photon`, `two-photon-map`, `light-sheet`, `mra`, `mra-head`.
+The sample scans, by name. Each one has `title`, `raw` (True for an image that must be segmented), `source`, `licence` and `extract_options`, the settings of `extract` that suit it. [Samples and quick test](samples.md) describes them: `two-photon`, `two-photon-map`, `light-sheet`, `mra`, `mra-head`, `mra-kitware`.
 
 ## synthetic_vessels
 

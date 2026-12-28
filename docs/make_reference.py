@@ -16,7 +16,7 @@ GROUPS = {
     "The graph": ["VesselGraph", "load", "compare"],
     "Surfaces": ["SurfaceMesh"],
     "The browser interface": ["view"],
-    "Try it out": ["check", "sample", "SAMPLES", "synthetic_vessels"],
+    "Try it out": ["check", "sample", "sample_mask", "SAMPLES", "synthetic_vessels"],
 }
 HEAD = """---
 title: Python

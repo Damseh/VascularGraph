@@ -8,7 +8,7 @@ import warnings
 
 from .check import check
 from .pipeline import FILES, process, process_folder
-from .samples import SAMPLES, sample
+from .samples import SAMPLES, sample, sample_mask
 from .segmentation import MODELS
 
 _ERRORS = (OSError, ValueError, TypeError, ImportError, RuntimeError, MemoryError)
@@ -87,10 +87,15 @@ def _demo(argv) -> int:
                 f"finding the vessels with {MODELS[model].title}, licence: {MODELS[model].licence}",
                 flush=True,
             )
+        mask = sample_mask(a.sample)
+        inside = None
+        if mask:
+            print("using a mask to leave out the scalp and the skull", flush=True)
+            inside = dict(mask=mask, mask_grow=0 if s.brain else 3)
         try:
             result = process(
                 scan, a.folder, segment=model if s.raw else None, save=("npz", "csv", "vessels", "vtp", "glb", "map"),
-                extract_options=s.extract_options, progress=progress,
+                segment_options=inside, extract_options=s.extract_options, progress=progress,
             )  # fmt: skip
         except ImportError as e:
             raise ImportError(f"{e}\nWithout it, try: vascgraph demo two-photon-map") from e

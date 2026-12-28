@@ -17,7 +17,7 @@ from .graph import VesselGraph, load
 from .io import ChoiceNeeded, Volume, read_volume, supported_formats
 from .masking import apply_mask, read_mask
 from .pipeline import Result, process, process_folder
-from .samples import SAMPLES, sample
+from .samples import SAMPLES, sample, sample_mask
 from .segmentation import MODELS, download_weights, save_volume, segment
 from .surface import SurfaceMesh
 from .synthetic import synthetic_vessels
@@ -48,6 +48,7 @@ __all__ = [
     "read_mask",
     "read_volume",
     "sample",
+    "sample_mask",
     "save_volume",
     "segment",
     "supported_formats",

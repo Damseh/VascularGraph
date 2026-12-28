@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from importlib.resources import as_file, files
 from pathlib import Path
 
+import numpy as np
+
 from .io import Volume, read_volume
 from .segmentation import cache_folder
 
@@ -36,6 +38,10 @@ class Sample:
     url: str = ""  #: where it is downloaded from; empty when it comes with the package
     sha256: str = ""
     megabytes: int = 0
+    ending: str = ".nii.gz"
+    brain: tuple[
+        int, ...
+    ] = ()  #: centre and half axes, in voxels as z, y, x, of a rough outline of the brain
 
 
 _TEIKARI = "vesselNN_dataset, Teikari et al. 2016, https://github.com/petteriTeikari/vesselNN_dataset"
@@ -59,6 +65,15 @@ SAMPLES = {
         url="https://s3.amazonaws.com/openneuro.org/ds003949/sub-000/ses-20110101/anat/sub-000_ses-20110101_angio.nii.gz",
         sha256="8e1e772825aafbdf898e0c06e9482640098d9722514b59566957bc3ff22cc2b2", megabytes=28,
     ),
+    "mra-kitware": Sample(
+        "whole human head, MR angiography, from the data of the VascGraph paper", True,
+        "Healthy MR Database of the CASILab, UNC, at Kitware, https://marron.web.unc.edu/brain-artery-tree-data/",
+        "UNC terms: research, teaching and medical development; do not pass it on; cite the source",
+        model="vesselsim",
+        url="https://data.kitware.com/api/v1/item/58a373008d777f0721a64e07/download",
+        sha256="a1102e44506abfbe2961cdbf1e4fc5398ee3af5c6fbb7e212681117f1f487ba5", megabytes=26, ending=".mha",
+        brain=(36, 235, 217, 87, 168, 135),
+    ),
 }  # fmt: skip
 
 
@@ -77,6 +92,25 @@ def sample(name: str = "two-photon", progress: Callable[[str, int, int], None] |
     return volume
 
 
+def sample_mask(name: str) -> Volume | None:
+    """A brain mask for a sample of a whole head, for ``segment(..., mask=...)``. None for the other samples.
+
+    For ``"mra-head"`` it follows the brain. For ``"mra-kitware"`` it is an ellipsoid of about the size of the brain,
+    so a little of the scalp can stay and a few vessels at the border can be missing.
+    """
+    s = _sample(name)
+    if s.brain:
+        scan = sample(name)
+        ranges = zip(np.ogrid[tuple(slice(n) for n in scan.data.shape)], s.brain[:3], s.brain[3:])
+        inside = sum(((i - centre) / half) ** 2 for i, centre, half in ranges) <= 1
+        return Volume(inside.astype(np.uint8), scan.spacing, scan.unit, f"{name} mask")
+    file = files(__package__) / "data" / f"{name}-mask.nii.gz"
+    if not file.is_file():
+        return None
+    with as_file(file) as path:
+        return read_volume(path)
+
+
 def _sample(name) -> Sample:
     if name not in SAMPLES:
         raise ValueError(f"unknown sample {name!r}. Available: {', '.join(SAMPLES)}")
@@ -84,10 +118,13 @@ def _sample(name) -> Sample:
 
 
 def _download(name, s, progress) -> Path:
-    path = cache_folder() / f"{name}-{s.sha256[:12]}.nii.gz"
+    path = cache_folder() / f"{name}-{s.sha256[:12]}{s.ending}"
     if path.is_file():
         return path
-    warnings.warn(f"downloading {name} ({s.megabytes} MB) to {path}. Source: {s.source}", stacklevel=3)
+    warnings.warn(
+        f"downloading {name} ({s.megabytes} MB) to {path}. Source: {s.source}. Licence: {s.licence}",
+        stacklevel=3,
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, part = tempfile.mkstemp(dir=path.parent, suffix=".part")
     try:

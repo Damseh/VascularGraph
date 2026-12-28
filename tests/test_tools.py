@@ -35,6 +35,19 @@ def test_samples():
         vascgraph.sample("nothing")
 
 
+def test_masks(monkeypatch):
+    from vascgraph import samples
+
+    mask = vascgraph.sample_mask("mra-head")
+    assert mask.data.shape == (160, 448, 350) and 0.1 < (mask.data > 0).mean() < 0.4
+    assert vascgraph.sample_mask("two-photon") is None
+    scan = Volume(np.zeros((128, 448, 448), "u2"), (0.5, 0.5, 0.8), "mm")
+    monkeypatch.setattr(samples, "sample", lambda name: scan)
+    oval = vascgraph.sample_mask("mra-kitware")
+    assert oval.data.shape == scan.data.shape and oval.spacing == scan.spacing
+    assert oval.data[36, 235, 217] == 1 and oval.data[36, 235, 5] == 0 and 0.1 < oval.data.mean() < 0.4
+
+
 def test_sample_download(tmp_path, monkeypatch):
     import dataclasses
     import hashlib

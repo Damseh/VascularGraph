@@ -19,7 +19,7 @@ From Python, `vascgraph.check()` does the same and returns True when everything 
 
 ## The samples
 
-Four small scans of real vessels come with VascGraph, and one more is downloaded when you ask for it:
+Four small scans of real vessels come with VascGraph, and two whole heads are downloaded when you ask for them:
 
 | Name | What it is | Kind | Size in voxels (x, y, z) |
 |---|---|---|---|
@@ -28,9 +28,14 @@ Four small scans of real vessels come with VascGraph, and one more is downloaded
 | `light-sheet` | Mouse cortex, light-sheet microscopy | raw image | 160 x 160 x 128 |
 | `mra` | Arteries at the base of a human brain, MR angiography | raw image | 176 x 160 x 70 |
 | `mra-head` | A whole human head, MR angiography | raw image, 28 MB download | 350 x 448 x 160 |
+| `mra-kitware` | A whole human head, MR angiography, from the data of the [paper](cite.md) | raw image, 26 MB download | 448 x 448 x 128 |
 
 `vascgraph samples` lists them. They are open data of other groups, with their own licences. Name the source when you show or use
 them: [sources and licences](https://github.com/Damseh/VascularGraph/blob/master/src/vascgraph/data/SOURCES.md).
+The terms of `mra-kitware` allow research, teaching and medical development. Do not pass that scan on.
+
+`vascgraph.sample_mask("mra-head")` gives a brain mask for a whole head, which `vascgraph demo` uses too. For `mra-kitware` it is only a
+rough outline, so a little of the scalp can stay and a few vessels at the border can be missing.
 
 ## From scan to graph in one command
 
@@ -49,7 +54,7 @@ vascgraph demo light-sheet --view
 `--view` opens the result in the [browser interface](browser.md).
 
 The raw samples go through a segmentation model first. On four processor cores without a graphics card, `mra` took about 20 seconds,
-`two-photon` and `light-sheet` about a minute, and `mra-head` three and a half minutes. All but `mra-head` use vesselFM, whose
+`two-photon` and `light-sheet` about a minute, and a whole head several minutes. The small ones use vesselFM, whose
 licence allows [research and non-commercial use only](segmentation.md#the-models).
 
 ## In Python
@@ -91,4 +96,5 @@ line with `scan` to use your own file.
 | `4_mr_angiogram.py` | A raw MR angiogram of brain arteries | yes |
 | `5_many_scans.py` | A folder of scans with one table of results | no |
 | `6_in_your_pipeline.py` | Your own segmentation, and the graph in NetworkX, pandas, SciPy and ParaView | no |
+| `7_whole_head.py` | A raw scan of a whole head, with a brain mask | yes |
 | [`quick_start.ipynb`](https://github.com/Damseh/VascularGraph/blob/master/examples/quick_start.ipynb) | A notebook with pictures, which you can read on GitHub | no |
