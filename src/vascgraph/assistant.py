@@ -9,9 +9,14 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
-from typing import Literal, TypedDict
+from typing import Literal
 
 import numpy as np
+
+try:
+    from typing_extensions import TypedDict  # the AI package brings it, and needs this one before Python 3.12
+except ImportError:
+    from typing import TypedDict
 
 from .flow import marked_paths
 from .openings import VESSELS, _at_border, _end_radii, suggest_openings
