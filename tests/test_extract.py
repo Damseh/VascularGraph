@@ -45,6 +45,18 @@ def test_radius_of_a_tube(make_tube, radius, limit):
     assert abs(g.radii[middle].mean() - radius) < limit
 
 
+@pytest.mark.parametrize("radius", [1.2, 1.5, 1.8])
+@pytest.mark.parametrize("angle", [0.2, 0.35, 0.5])
+def test_thin_vessels_reach_their_ends(radius, angle):
+    p = np.stack(np.mgrid[:24, :40, :70], -1).astype(float)  # z, y, x
+    a, d = np.array([12.0, 12.0, 8.0]), np.array([0.18, np.sin(angle), np.cos(angle)])
+    d /= np.linalg.norm(d)
+    t = np.clip((p - a) @ d, 0, 45)[..., None]
+    g = extract(np.linalg.norm(p - a - t * d, axis=-1) <= radius)
+    ends = np.array([a, a + 45 * d])[:, ::-1]
+    assert distance(ends, g.positions).max() < 1
+
+
 def test_ring_keeps_its_loop():
     z, y, x = np.mgrid[:20, :60, :60] - np.array([9.5, 29.5, 29.5])[:, None, None, None]
     g = extract(np.hypot(np.hypot(x, y) - 20, z) < 3)

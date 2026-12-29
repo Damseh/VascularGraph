@@ -21,7 +21,8 @@ in the paper by [Damseh and others](cite.md). Version 1.0 is a new implementatio
    whole vessel map.
 5. **Refinement.** The small loops that are left are closed, and what remains is a line graph.
 6. **Recentring.** Side branches pull thick vessels off their middle, and free ends shrink. Nodes move back to the middle of the
-   vessel, and free ends grow until the vessel closes.
+   vessel, and free ends grow until the vessel closes. The depth may vary by half
+   a voxel on the way, so that vessels two to three voxels wide are followed to their ends.
 7. **Accuracy steps.** The radius is measured as that of a circle with the same area as the vessel section. Short branches that were
    lost are found again, false ones are removed, and branch points are placed where the axes of the vessels meet. `accuracy=False`
    leaves these out.

@@ -6,12 +6,13 @@
 //   2. recentre: each node climbs the depth gradient, only across the vessel (the part along the vessel
 //      is removed), while a weak pull to its neighbours keeps the path smooth. Junctions climb freely;
 //   3. extend: a free end grows along its direction while the depth stays at `keep` or more of the
-//      depth further back, so it stops where the vessel closes or at the edge of the volume.
+//      depth further back, or within half a voxel of it, so it stops where the vessel closes or at the edge of the volume.
 // No link is removed and new nodes only prolong free ends, so junctions, loops and parts stay the same.
 #pragma once
 struct CentreOptions {
   int steps = 60;
   double climb = .5, smooth = .1, keep = .9;
+  double slack = .5;  // voxels: in thin vessels the depth itself varies by this much along the axis
 };
 // In block processing, `hold` marks nodes that must not move and `own` the nodes this block is responsible for.
 struct CentreTimes {
@@ -242,7 +243,7 @@ static void recentre(const uint8_t* vol, int A, int B, int C, const CentreOption
       P h = across(grad(x), t);
       for (int c = 0; c < 3; c++) x[c] += o.climb * h[c];
       double d = depth(x);
-      if (d < o.keep * ref || d > 1.3 * ref + .5) break;  // the vessel closed, or this end met a wider vessel
+      if (d < min(o.keep * ref, ref - o.slack) || d > 1.3 * ref + .5) break;  // the vessel closed, or this end met a wider vessel
       P v = unit({x[0] - p[0], x[1] - p[1], x[2] - p[2]});
       for (int c = 0; c < 3; c++) t[c] = .7 * t[c] + .3 * v[c];
       t = unit(t);
