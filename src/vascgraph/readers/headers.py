@@ -12,7 +12,7 @@ import zlib
 
 import numpy as np
 
-from .base import Volume, build, open_data
+from .base import Volume, build, open_data, towards_head
 
 
 def nifti(path, want) -> Volume:
@@ -69,6 +69,7 @@ def nifti(path, want) -> Volume:
     v = open_data(voxels, 0, packed, dtype, size[:3], spacing, unit, path.name, inner=offset)
     if magic[:1] == b"n":
         v._place = _nifti_place(header)
+        v._head = None if v._place is None else towards_head(v._place)
     # the file may keep value * slope + zero; Analyze has other fields in this place
     if (
         magic[:1] == b"n"
@@ -80,7 +81,7 @@ def nifti(path, want) -> Volume:
         out = np.empty(v.data.shape, np.float32)
         for k, plane in enumerate(v.data):
             out[k] = plane * np.float64(slope) + zero
-        return Volume(out, v.spacing, v.unit, v.name, _place=v._place)
+        return Volume(out, v.spacing, v.unit, v.name, _place=v._place, _head=v._head)
     return v
 
 
@@ -116,7 +117,10 @@ def freesurfer(path, want) -> Volume:
     dtype = np.dtype(types[code])
     t = want.pick("time", [""] * frames, path.name) if frames > 1 else 0
     inner = 284 + t * x * y * z * dtype.itemsize
-    return open_data(path, 0, packed, dtype, (x, y, z), spacing, "mm", path.name, inner=inner)
+    v = open_data(path, 0, packed, dtype, (x, y, z), spacing, "mm", path.name, inner=inner)
+    # three numbers for the direction of each axis, or the usual x to the left, y to the feet, z to the front
+    v._head = struct.unpack(">9f", h[42:78])[2::3] if struct.unpack(">h", h[28:30])[0] else (0, -1, 0)
+    return v
 
 
 def nrrd(path, want) -> Volume:
@@ -132,15 +136,20 @@ def nrrd(path, want) -> Volume:
     if k["dimension"] != "3":
         raise ValueError(f"{path.name} has {k['dimension']} dimensions, not 3")
     size = [int(s) for s in k["sizes"].split()]
+    steps = k.get("space directions", "").replace("none", "").replace("(", " ").replace(")", "|").split("|")
+    steps = [[float(s) for s in r.split(",")] for r in steps if r.strip()]
     spacing = None
     if "spacings" in k:
         spacing = [float(s) for s in k["spacings"].split()]
-    elif "space directions" in k:
-        rows = k["space directions"].replace("none", "").replace("(", " ").replace(")", "|").split("|")
-        spacing = [math.hypot(*(float(s) for s in r.split(","))) for r in rows if r.strip()]
+    elif steps:
+        spacing = [math.hypot(*r) for r in steps]
     if spacing is not None and len(spacing) != 3:
         spacing = None
     space = k.get("space", "").lower()
+    head = None
+    known = space in ("ras", "las", "lps") or space.endswith("superior")
+    if known and len(steps) == 3 and all(len(r) == 3 for r in steps):
+        head = towards_head(np.transpose(steps))
     unit = "unit"
     if "space units" in k:
         unit = k["space units"].split('"')[1]
@@ -169,7 +178,9 @@ def nrrd(path, want) -> Volume:
         raise ValueError(f"{path.name}: skipped bytes or lines are not supported")
     dtype = np.dtype((">" if k.get("endian") == "big" else "<") + code)
     file, offset = (path.parent / data, 0) if data else (path, offset)
-    return open_data(file, offset, encoding != "raw", dtype, size, spacing, unit, path.name)
+    v = open_data(file, offset, encoding != "raw", dtype, size, spacing, unit, path.name)
+    v._head = head
+    return v
 
 
 def metaimage(path, want) -> Volume:
@@ -224,6 +235,7 @@ def metaimage(path, want) -> Volume:
             offset = file.stat().st_size - math.prod(size) * dtype.itemsize
     v = open_data(file, offset, yes("CompressedData"), dtype, size, spacing, "mm", path.name)
     v._place = _meta_place(k, spacing)
+    v._head = None if v._place is None else towards_head(v._place)
     return v
 
 

@@ -269,6 +269,9 @@ const DETAIL = [.4, .75, 1.2]; // side of the triangles, as a share of the vesse
 const STILL = 8;            // a still view is the mean of this many pictures, which smooths edges and noise
 const WALL_ROOM = matchMedia('(pointer:coarse)').matches ? 1e6 : 3e6; // most triangles kept, so that a laptop can turn them smoothly
 
+// the side on top: the direction that points up, and the one that points to the viewer; x goes to the right where it can
+const TOPS = { 'z-': [[0, 0, -1], [0, 1, 0]], 'z+': [[0, 0, 1], [0, -1, 0]], 'y-': [[0, -1, 0], [0, 0, -1]], 'y+': [[0, 1, 0], [0, 0, 1]], 'x-': [[-1, 0, 0], [0, 0, 1]], 'x+': [[1, 0, 0], [0, 0, 1]] };
+
 export class Scene {
   // fetchBricks(layer id, list) gives the bricks one after the other in an ArrayBuffer
   constructor(box, { fetchBricks, fetchWall, onPick, onRate, onView }) {
@@ -323,7 +326,7 @@ export class Scene {
     this.sheet = new T.Mesh(new T.PlaneGeometry(2, 2), this.mixMaterial);
     this.sheet.frustumCulled = false;
     this.sheetScene = new T.Scene().add(this.sheet);
-    Object.assign(this, { yaw: .6, pitch: .35, distance: 1, reach: 100, focus: new T.Vector3(), showGraph: true, layer: null, sharp: 1, cost: 0, shownAt: 0, dirty: true, last: 0, gaps: [], limits: null, style: 'smooth', pad: 0, walls: new Map(), wallCount: 0, stills: 0 });
+    Object.assign(this, { yaw: .6, pitch: .35, distance: 1, reach: 100, above: 'z-', focus: new T.Vector3(), showGraph: true, layer: null, sharp: 1, cost: 0, shownAt: 0, dirty: true, last: 0, gaps: [], limits: null, style: 'smooth', pad: 0, walls: new Map(), wallCount: 0, stills: 0 });
     this._listen();
     this.watch = new ResizeObserver(() => this.resize());
     this.watch.observe(box);
@@ -662,6 +665,9 @@ export class Scene {
 
   // ---- view
 
+  // the side of the volume that is on top, such as 'z-' for the first slice
+  setTop(top) { if (top === this.above || !TOPS[top]) return; this.above = top; if (this.limits) this.reset() }
+
   // the box that holds everything, [x0, y0, z0, x1, y1, z1]
   setLimits(limits) { this.limits = limits; this.setClip([0, 0, 0, 1, 1, 1]); this.reset() }
   setClip(part) {
@@ -710,7 +716,9 @@ export class Scene {
 
   _place() {
     const { camera, focus } = this, c = Math.cos(this.pitch), far = this.reach * this.distance, size = this.size || 100;
-    camera.position.set(Math.sin(this.yaw) * c, Math.sin(this.pitch), Math.cos(this.yaw) * c).multiplyScalar(far).add(focus);
+    const [up, front] = TOPS[this.above].map(v => new T.Vector3(...v)), side = up.clone().cross(front);
+    camera.up.copy(up);
+    camera.position.set(0, 0, 0).addScaledVector(side, Math.sin(this.yaw) * c).addScaledVector(up, Math.sin(this.pitch)).addScaledVector(front, Math.cos(this.yaw) * c).multiplyScalar(far).add(focus);
     camera.lookAt(focus);
     const middle = this.limits ? new T.Vector3((this.limits[0] + this.limits[3]) / 2, (this.limits[1] + this.limits[4]) / 2, (this.limits[2] + this.limits[5]) / 2) : focus;
     const away = camera.position.distanceTo(middle);

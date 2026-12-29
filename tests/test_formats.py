@@ -11,6 +11,7 @@ import tifffile
 import vascgraph
 from vascgraph import ChoiceNeeded, read_volume
 from vascgraph.readers import base
+from vascgraph.readers.base import top_side
 
 SPACING = (0.5, 0.65, 2.0)
 
@@ -514,6 +515,59 @@ def test_freesurfer(vox, tmp_path):
     (tmp_path / "a.mgz").write_bytes(gzip.compress(raw))
     for f in ("a.mgh", "a.mgz"):
         check(read_volume(tmp_path / f), vox, unit="mm")
+
+
+def test_side_that_is_on_top(vox, tmp_path):
+    """The head for a scan of a body, and the first slice for a microscope."""
+    nibabel = pytest.importorskip("nibabel")
+
+    def top(name):
+        v = read_volume(tmp_path / name)
+        return top_side(v._head, v.unit, v.data.shape[0] * v.spacing[2])
+
+    def nifti(steps, unit="mm"):
+        place = np.eye(4)
+        place[:3, :3] = steps
+        image = nibabel.Nifti1Image(vox.T, place)
+        image.header.set_xyzt_units(unit)
+        image.header.set_sform(place, 1)
+        nibabel.save(image, tmp_path / "a.nii")
+        return top("a.nii")
+
+    assert nifti(np.diag((0.5, 0.5, 4))) == "z+"
+    assert nifti(np.diag((0.5, 0.5, 1))) == "z-"  # a plain place and 11 mm
+    assert nifti(np.diag((-0.5, -0.5, -4))) == "z-"
+    assert nifti([[-1, 0, 0], [0, 0, 1], [0, -1, 0]]) == "y-"  # cut from ear to ear
+    c, s = np.cos(0.35), np.sin(0.35)
+    tilted = np.array([[1, 0, 0], [0, -s, c], [0, -c, -s]])
+    assert nifti(tilted * (0.5, 0.5, 5)) == "y-"  # thick slices
+    assert nifti(np.diag((-1, -1, 1))) == "z+"
+    assert nifti(np.diag((-0.001, -0.001, 0.002))) == "z-"  # as ITK writes the stack of a microscope
+    assert nifti(np.diag((1, 1, 4)), "micron") == "z-"
+
+    h = bytearray(284)
+    struct.pack_into(">6i", h, 0, 1, 17, 14, 11, 1, 3)
+    struct.pack_into(">h3f", h, 28, 0, *SPACING)
+    (tmp_path / "a.mgh").write_bytes(bytes(h) + vox.astype(">f4").tobytes())
+    assert top("a.mgh") == "y-"
+    struct.pack_into(">h3f9f", h, 28, 1, 1, 1, 1, -1, 0, 0, 0, 1, 0, 0, 0, 1)
+    (tmp_path / "a.mgh").write_bytes(bytes(h) + vox.astype(">f4").tobytes())
+    assert top("a.mgh") == "z+"
+
+    head = "NRRD0004\ntype: uint16\ndimension: 3\nsizes: 17 14 11\nencoding: raw\nendian: little\n"
+    for space, steps, side in (
+        ("space: left-posterior-superior", "(1,0,0) (0,0,-1) (0,1,0)", "y-"),
+        ("space: LPS", "(1,0,0) (0,1,0) (0,0,3)", "z+"),
+        ("space dimension: 3", "(1,0,0) (0,0,-1) (0,1,0)", "z-"),
+    ):
+        text = f"{head}{space}\nspace directions: {steps}\n\n"
+        (tmp_path / "a.nrrd").write_bytes(text.encode() + vox.astype("<u2").tobytes())
+        assert top("a.nrrd") == side
+
+    text = "ObjectType = Image\nNDims = 3\nDimSize = 17 14 11\nElementSpacing = 1 1 1\nOffset = 5 5 5\n"
+    text += "TransformMatrix = 1 0 0 0 0 -1 0 1 0\nElementType = MET_USHORT\nElementDataFile = LOCAL\n"
+    (tmp_path / "a.mha").write_bytes(text.encode() + vox.astype("<u2").tobytes())
+    assert top("a.mha") == "y-"
 
 
 def test_scanco(vox, tmp_path):

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .base import Volume, build, needs
+from .base import Volume, build, needs, towards_head
 
 # --- OME-Zarr
 
@@ -329,4 +329,6 @@ def minc(path, want) -> Volume:
     step = dict(zip(letters, np.linalg.norm(affine, axis=0), strict=True))
     names = "".join(letters) + "t" * (len(shape) - 3)
     data = np.asarray(image.dataobj, dtype="f4")  # the values are scaled slice by slice
-    return build(path.name, data, names, want, [step[a] for a in "xyz"], "mm")
+    v = build(path.name, data, names, want, [step[a] for a in "xyz"], "mm")
+    v._head = towards_head(affine[:, [letters.index(a) for a in "xyz"]])
+    return v

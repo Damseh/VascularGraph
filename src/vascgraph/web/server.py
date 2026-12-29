@@ -411,6 +411,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.session.look(self._body()["smooth"])
         self._json({})
 
+    def _top(self, rest, query):
+        self.server.session.turn(self._body()["top"])
+        self._json({})
+
     def _direct(self, rest, query):
         o = self._body()
         self.server.session.direct(o["sources"], o["sinks"], o.get("levels_from"), o.get("notes") or ())
@@ -466,6 +470,7 @@ _POST = {
     "/api/nodes": _Handler._nodes,
     "/api/largest": _Handler._largest,
     "/api/look": _Handler._look,
+    "/api/top": _Handler._top,
     "/api/direct": _Handler._direct,
     "/api/ask-ai": _Handler._ask_ai,
     "/api/share": _Handler._share,

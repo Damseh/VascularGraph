@@ -256,4 +256,7 @@ def dicom(path, want, name="") -> Volume:
         return v if plain else (v * f.slope + f.offset).astype(dtype)
 
     source = Slices((len(rows), int(d.Rows), int(d.Columns)), dtype, get)
-    return build(name, source, "zyx", want, spacing, "mm")
+    v = build(name, source, "zyx", want, spacing, "mm")
+    if placed:
+        v._head = (*frames[0].axes[:, 2], normal[2])
+    return v
