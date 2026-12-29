@@ -82,6 +82,7 @@ async function follow(now) {
   if (JSON.stringify(now.notes) !== JSON.stringify(before.notes)) $('notes').replaceChildren(...now.notes.map(t => { const p = document.createElement('p'); p.className = 'note'; p.textContent = t; return p }));
   if (now.choice && JSON.stringify(now.choice) !== JSON.stringify(before.choice)) askChoice(now.choice);
   if (JSON.stringify(source) !== JSON.stringify(before.source)) showSource(source);
+  if (source?.top) { scene?.setTop(source.top); $('top').value = source.top }
 
   const fresh = now.layers.raw !== seen.raw, other = now.made !== seen.made || now.graph === null; // not when only its nodes, or a part of it, changed
   for (const name of ['raw', 'map']) if (now.layers[name] !== seen[name]) {
@@ -121,7 +122,7 @@ function refresh() {
   const name = chosen('layer'), layer = layers[name] || null;
   document.body.classList.toggle('slices', flat);
   show('plane', flat); show('space', !flat); show('graph-toggle', !!graph); show('graph-display', !!graph); show('graph-3d', !flat); show('smooth-row', $('drawn').value === 'smooth' && !shared); show('style', !flat);
-  show('volume-display', !!layer && (!flat || !layer.is_map)); show('levels', !layer?.is_map); show('see', !flat); show('crop-display', !flat);
+  show('volume-display', !!layer && (!flat || !layer.is_map)); show('levels', !layer?.is_map); show('see', !flat); show('crop-display', !flat); show('top-display', !flat);
   $('help').textContent = flat ? 'Scroll to move through the slices, drag to move the picture. ' + ($('drawn').value === 'smooth' ? 'Lines show the smooth vessel walls.' : 'Circles show the vessels of the graph and their radius.') : 'Drag to turn, scroll to zoom, Shift and drag to move. Click a vessel to measure it, double-click to go to it.'; show('bar', !flat && any && !!unitOf()); show('legend', !!graph && !flat && $('colour').value === 'radius' && $('graph-on').checked);
   show('level-legend', !!flow && !flat && $('colour').value === 'level' && $('graph-on').checked); show('flow-display', !!flow); $('colour-level').disabled = !flow; show('labels', $('graph-on').checked); show('result', !!graph); show('save-map', !!layers.map);
   if (scene && scene.layer !== layer) { scene.setLayer(layer); looks() }
@@ -521,6 +522,7 @@ for (const e of document.querySelectorAll('input[name=back]')) e.onchange = () =
 $('colour').onchange = () => { scene?.setColouring($('colour').value); refresh() };
 for (const n of ['junctions', 'ends']) $(n).onchange = () => scene?.setMarks(n, $(n).checked);
 $('reset').onclick = () => { scene?.reset(); slices.fit(); slices.draw() };
+$('top').onchange = () => { const top = $('top').value; scene?.setTop(top); if (!shared) order('api/top', { top }) };
 $('picture').onclick = () => $('photo').showModal();
 $('photo').onsubmit = async e => {
   if (e.submitter?.value !== 'ok') return;

@@ -44,6 +44,7 @@ class Volume:
     name: str = "array"
     _file: tuple[str, int] | None = None  # path and first byte, when data is a whole uncompressed file
     _place: np.ndarray | None = None  # 4 x 4, from voxel x, y, z to the place in the body, when it is known
+    _head: tuple[float, float, float] | None = None  # how far x, y, z go towards the head
 
     def __post_init__(self):
         if self.data.ndim != 3:
@@ -63,6 +64,34 @@ class Volume:
         if self.spacing:
             space = "spacing " + " x ".join(f"{s:g}" for s in self.spacing) + f" {self.unit}"
         return f"Volume({self.name!r}: {x} x {y} x {z} voxels (x, y, z), {self.data.dtype}, {space})"
+
+
+TOPS = ("x-", "x+", "y-", "y+", "z-", "z+")  # the side of a volume that is on top in a 3D view
+_MM = {"um": 0.001, "nm": 1e-6, "mm": 1, "cm": 10, "m": 1000}
+
+
+def towards_head(steps) -> tuple[float, float, float]:
+    """How far each axis goes towards the head, for a matrix whose columns are the steps along x, y, z in the body."""
+    steps = np.asarray(steps, float)[:3, :3]
+    return tuple(steps[2] / np.maximum(np.linalg.norm(steps, axis=0), 1e-30))
+
+
+def top_side(head, unit, height) -> str:
+    """The side to draw on top: "z-" is the first slice, and "z+" the last one.
+
+    ``head`` is how far x, y, z go towards the head, from :func:`towards_head`, or None when the file does not say. Then
+    the last slice of a body scan is on top, because such scans are counted from the feet, and the first slice of
+    any other volume, because microscopes start at the surface and go down. ``height`` is the size along z.
+    """
+    mm = height * _MM.get(unit, 0)
+    if head is not None:
+        head = np.asarray(head, float)
+        if np.isfinite(head).all() and head.any():
+            k = int(np.argmax(np.abs(head)))
+            side = "xyz"[k] + ("+" if head[k] > 0 else "-")
+            if side != "z+" or not 0 < mm < 5:  # some programs write this for every stack of a microscope
+                return side
+    return "z+" if mm >= 30 else "z-"
 
 
 def check_spacing(spacing) -> tuple[float, float, float]:

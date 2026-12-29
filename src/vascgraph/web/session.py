@@ -13,6 +13,7 @@ import threading
 import warnings
 import weakref
 import zipfile
+from copy import copy
 from dataclasses import asdict
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from ..flow import DirectedGraph, check_marks, check_notes
 from ..graph import VesselGraph, load
 from ..masking import cut, read_mask
 from ..openings import VESSELS, suggest_openings
-from ..readers.base import ChoiceNeeded, Volume, check_spacing, unit_name
+from ..readers.base import TOPS, ChoiceNeeded, Volume, check_spacing, top_side, unit_name
 from . import flow as flows
 from . import measure
 from .pyramid import Pyramid, look
@@ -52,6 +53,11 @@ class Layer:
 
     def __init__(self, volume, spacing, origin, pyramid):
         self.volume, self.spacing, self.origin, self.pyramid = volume, spacing, origin, pyramid
+
+
+def _graph_top(graph) -> str:
+    z = graph.positions[:, 2] if graph.n_nodes else np.zeros(1)
+    return top_side(None, graph.unit, float(np.ptp(z)))
 
 
 class Session:
@@ -179,7 +185,7 @@ class Session:
                     # a graph goes with the volume that is open when it lies inside that volume
                     if not (self.source and self._fits(graph)):
                         self._clear()
-                        self.source = dict(name=path.name, size=None, unit=graph.unit, spacing=None)
+                        self.source = self._graph_source(graph, path.name)
                 self._new_graph(graph)
                 self.graph_file = path.name
                 return
@@ -222,7 +228,7 @@ class Session:
             if graph is not None:
                 g = load(graph) if isinstance(graph, (str, os.PathLike)) else graph
                 if not self.source:
-                    self.source = dict(name="graph", size=None, unit=g.unit, spacing=None)
+                    self.source = self._graph_source(g, "graph")
                 self._new_graph(g)
 
         self._start("Opening the file", work)
@@ -240,6 +246,7 @@ class Session:
             self.source = dict(
                 name=volume.name, size=volume.data.shape[::-1], type=volume.data.dtype.name, spacing=spacing,
                 unit=unit, spacing_known=known, kind=kind, low=found["low"], high=found["high"],
+                top=top_side(volume._head, unit, volume.data.shape[0] * spacing[2]),
             )  # fmt: skip
             self.layers["raw"] = (self._id(), layer)
 
@@ -247,6 +254,22 @@ class Session:
         how = dict(threshold=0) if kind == "map" else dict(low=found["low"], high=found["high"])
         pyramid = Pyramid(volume.data, spacing, folder=self.folder, progress=self.progress, **how)
         return Layer(volume, spacing, origin, pyramid)
+
+    def turn(self, top):
+        """The side of the volume that the 3D view shows on top, such as "z-" for the first slice."""
+        if top not in TOPS:
+            raise ValueError(f"top must be one of {', '.join(TOPS)}")
+        with self._lock:
+            if self.source is None:
+                raise ValueError("open a volume or a graph first")
+            self.source = dict(self.source, top=top)
+
+    @staticmethod
+    def _graph_source(graph, name):
+        top = graph.info.get("top")
+        return dict(
+            name=name, size=None, unit=graph.unit, spacing=None, top=top if top in TOPS else _graph_top(graph)
+        )
 
     def respace(self, spacing, unit):
         """Another voxel size. The graph is dropped, because its lengths no longer hold."""
@@ -919,6 +942,11 @@ class Session:
         return self._graph_files(result, f"{stem}_graph.{name}")[0]
 
     def _graph_files(self, graph, name):
+        top = self.source.get("top") if self.source else None
+        graph = copy(graph)
+        graph.info = {k: v for k, v in graph.info.items() if k != "top"}
+        if top and top != _graph_top(graph):  # only what the graph alone does not say
+            graph.info["top"] = top
         with tempfile.TemporaryDirectory(dir=self.folder) as d:
             return [(f.name, f.read_bytes()) for f in graph.save(Path(d) / name)]
 

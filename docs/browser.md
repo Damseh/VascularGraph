@@ -82,6 +82,10 @@ the other parts back.
 - **Colour by** radius, vessel, branching level or connected part. Colouring by part shows at once where the vessel map has gaps.
 - **Junctions**, **Vessel ends** and **Nodes** mark these points.
 
+**Scans open upright.** When the file says where the head is, the head is on top. When it does not, the last slice of a scan of a
+body (30 mm or more, in mm) is on top, and the first slice of any other volume, because microscopes start at the surface. If your
+scan opens the wrong way up, choose another side under **Display**, **On top**. The shared page and a saved graph keep your choice.
+
 ## 4. Set the blood flow direction
 
 A flow simulation needs to know where blood enters the graph (**sources**) and where it leaves (**sinks**). There can be several

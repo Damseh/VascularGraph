@@ -906,3 +906,27 @@ def test_changing_vessels_that_a_model_found(page, tree, tree_file, monkeypatch)
     np.testing.assert_array_equal(again.data, data)
     page.post("/api/run", order)  # find them again: the changes go
     assert page.wait()["edits"]["map"]["count"] == 0 and len(calls) == 2
+
+
+def test_side_on_top(page, tree_file, tmp_path):
+    """The first slice of a microscope is on top, and another choice goes with the page and the saved graph."""
+    assert page.ask("POST", "/api/top", {"top": "z+"})[0].status == 400  # nothing is open
+    page.post("/api/open", {"path": str(tree_file)})
+    assert page.wait()["source"]["top"] == "z-"
+    page.post("/api/run", {"kind": "map"})
+    page.wait()
+    plain = page.get("/api/export/npz")
+    assert page.ask("POST", "/api/top", {"top": "up"})[0].status == 400
+    page.post("/api/top", {"top": "x+"})
+    assert page.wait()["source"]["top"] == "x+"
+    held = re.search(r'data-name="state">([^<]*)<', share.page(page.server.session).decode())[1]
+    assert json.loads(gzip.decompress(base64.b64decode(held)))["source"]["top"] == "x+"
+    turned = page.get("/api/export/npz")
+    for name, data, top in (("a.npz", turned, "x+"), ("b.npz", plain, "z-")):
+        (tmp_path / name).write_bytes(data)
+        w = vascgraph.view(graph=tmp_path / name, browser=False)
+        try:
+            w._server.session.wait()
+            assert w._server.session.state()["source"]["top"] == top
+        finally:
+            w.close()
